@@ -56,3 +56,18 @@ invariant check counts retired slots as neither free nor in use. A slot
 reaches the default maximum only after 4,294,967,295 frees of one slot.
 Replaying the same journal frees the same slots the same number of times, so
 it retires the same slots.
+
+## Addendum, 2026-11-17: what the slot type must satisfy
+
+A slot is a union of `T` and the free-list link, and `allocate()` fills it by
+assigning to the `T` member while the link is the active one. An assignment
+to an inactive union member starts that member's lifetime only when its type
+has a trivial default constructor. Otherwise the lifetime has not begun and
+the later reads through `get()` and `unchecked()` are not defined. The
+sanitizers do not check object lifetime, so they cannot see it.
+
+`FixedPool<T>` therefore requires `T` to be trivially default constructible
+as well as trivially copyable and trivially destructible, and `Order` has no
+default member initializers. `Order{}` zeroes every field. `Book` sets both
+links to `kNilIndex` where it builds an order, because `level_append` expects
+them nil on entry.

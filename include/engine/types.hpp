@@ -40,18 +40,24 @@ inline bool valid(TimeInForce t) {
 // array (ADR-003) and an insert or erase away from the touch shifts every
 // level behind it, so a stored index would go stale; an order's level is
 // found from its side and price instead.
+//
+// There are no default member initializers: FixedPool keeps an Order in a
+// union, and assigning to an inactive union member starts its lifetime only
+// when the default constructor is trivial. `Order{}` zeroes every field, so
+// code that needs a link to start out nil sets it; level_append expects both
+// links nil on entry.
 struct Order {
   // hot — read/written on every crossing-loop iteration
-  Price price = 0;
-  Qty qty = 0;
-  Index next_idx = kNilIndex;
-  Index prev_idx = kNilIndex;
-  Side side = Side::Buy;
+  Price price;
+  Qty qty;
+  Index next_idx;
+  Index prev_idx;
+  Side side;
 
   // cold — read only on cancel, modify lookup, or invariant checks
-  OrderId order_id = 0;
-  std::uint32_t account = 0;  // STP compares this, not order_id — S3
-  SeqNo seq_no = 0;
+  OrderId order_id;
+  std::uint32_t account;  // STP compares this, not order_id — S3
+  SeqNo seq_no;
 };
 
 }  // namespace engine

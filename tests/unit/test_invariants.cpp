@@ -43,12 +43,14 @@ struct Rig {
   SeqNo next_seq = 0;
 
   Index rest(Side side, Price price, OrderId id, Qty qty = 1) {
-    Order o;
+    Order o{};
     o.side = side;
     o.price = price;
     o.order_id = id;
     o.qty = qty;
     o.seq_no = next_seq++;
+    o.next_idx = kNilIndex;
+    o.prev_idx = kNilIndex;
     const Handle h = pool.allocate(o);
     CHECK(h.valid());
     Level* level = side == Side::Buy ? bids.try_get_or_insert(price) : asks.try_get_or_insert(price);

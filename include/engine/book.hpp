@@ -118,6 +118,8 @@ class Book {
     incoming.price = price;
     incoming.qty = qty;
     incoming.account = account;
+    incoming.next_idx = kNilIndex;
+    incoming.prev_idx = kNilIndex;
 
     if (side == Side::Buy) {
       result.stp_rejected = cross(asks_, incoming, seq, result.trades,
@@ -164,6 +166,8 @@ class Book {
     incoming.side = side;
     incoming.qty = qty;
     incoming.account = account;
+    incoming.next_idx = kNilIndex;
+    incoming.prev_idx = kNilIndex;
 
     if (side == Side::Buy) {
       result.stp_rejected = cross(asks_, incoming, seq, result.trades,
