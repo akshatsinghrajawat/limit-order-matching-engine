@@ -42,7 +42,9 @@ class Handle {
 // delete, ever — ADR-001. T occupies a union with the free-list link so a
 // free slot costs nothing beyond what the slot already reserved; this only
 // works because T's lifetime is never actually run (no ctor/dtor calls),
-// which is why the pool is restricted to trivial T.
+// which is why the pool is restricted to trivial T. Assigning to an inactive
+// union member starts its lifetime only when its default constructor is
+// trivial, so allocate() needs that of T as well.
 //
 // A slot's generation runs 0 .. MaxGen - 1 while the slot is in service. A
 // slot freed at generation MaxGen - 1 is retired instead: its generation
@@ -55,10 +57,13 @@ template <typename T, std::uint32_t MaxGen = std::numeric_limits<std::uint32_t>:
 class FixedPool {
   static_assert(MaxGen >= 1, "a slot needs at least one live generation");
   static_assert(std::is_trivially_copyable_v<T> &&
+                    std::is_trivially_default_constructible_v<T> &&
                     std::is_trivially_destructible_v<T>,
                 "FixedPool never constructs or destroys T — it treats slot "
                 "memory as raw storage, so T must be safe to overwrite and "
-                "discard without running a destructor.");
+                "discard without running a destructor, and its default "
+                "constructor must be trivial for the assignment in "
+                "allocate() to start its lifetime.");
 
  public:
   explicit FixedPool(Index capacity) : slots_(capacity), generation_(capacity, 0) {
