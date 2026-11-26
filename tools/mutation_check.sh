@@ -295,15 +295,21 @@ check pool-sentinel-not-stored 1 \
 check pool-retires-one-generation-late 1 \
   'if (g + 1 < MaxGen) {' \
   'if (g + 1 <= MaxGen) {'
-check pool-validate-accepts-sentinel 1 \
-  'h.index() < slots_.size() && h.generation() < MaxGen &&' \
-  'h.index() < slots_.size() &&'
 check pool-retired-not-counted 1 \
   '++retired_;' \
   ';'
 check pool-retired-slot-reused 1 \
   '++retired_;' \
   '++retired_; slots_[idx].next_free = free_head_; free_head_ = idx;'
+check pool-allocate-leaves-slot-free 1 \
+  'live_[idx] = 1;' \
+  ';'
+check pool-free-keeps-slot-live 1 \
+  'live_[idx] = 0;' \
+  ';'
+check pool-validate-ignores-live 1 \
+  ' && live_[h.index()] != 0;' \
+  ';'
 
 # The invariant checks (invariants.hpp). Each mutant stops one check from
 # reporting; the state that check exists for then reads as valid or as another
