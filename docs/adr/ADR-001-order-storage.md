@@ -71,3 +71,17 @@ as well as trivially copyable and trivially destructible, and `Order` has no
 default member initializers. `Order{}` zeroes every field. `Book` sets both
 links to `kNilIndex` where it builds an order, because `level_append` expects
 them nil on entry.
+
+## Addendum, 2026-11-26: a handle for a free slot
+
+`handle_of()` builds a handle from the slot's current generation. For a slot
+that was free, that handle validated, and freeing it pushed the slot onto the
+free list a second time. Two later allocations then returned the same slot.
+`Book` calls `handle_of()` only for orders it has just reached through a level
+list, so the engine never did this, but nothing in the pool prevented it.
+
+The pool now keeps one flag per slot, set by `allocate()` and cleared by
+`free()`, and `validate()` requires it. A handle for a free slot fails
+`validate()`, so `get()` returns null and `free()` does nothing. A retired slot
+is not live either, so `validate()` no longer compares the generation with
+`MaxGen` on its own; the handle carrying `MaxGen` is still refused.

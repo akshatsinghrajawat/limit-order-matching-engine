@@ -87,6 +87,27 @@ void freeing_a_stale_or_retired_handle_changes_nothing() {
   CHECK(pool.validate(other) && pool.get(other) != nullptr);
 }
 
+// handle_of() is for occupied slots, but a handle rebuilt for a free slot
+// must not put the slot on the free list a second time, or two later
+// allocations would return the same slot.
+void freeing_a_handle_rebuilt_for_a_free_slot_changes_nothing() {
+  FixedPool<Order> pool(4);
+  const Handle h = pool.allocate(Order{});
+  pool.free(h);
+  const Handle rebuilt = pool.handle_of(h.index());
+  CHECK(!pool.validate(rebuilt) && pool.get(rebuilt) == nullptr);
+  pool.free(rebuilt);
+  CHECK(pool.free_slots() == 4 && pool.retired_slots() == 0);
+
+  bool taken[4] = {};
+  for (int i = 0; i < 4; ++i) {
+    const Handle a = pool.allocate(Order{});
+    CHECK(a.valid() && !taken[a.index()]);
+    taken[a.index()] = true;
+  }
+  CHECK(!pool.allocate(Order{}).valid());
+}
+
 // Every slot is handed out exactly MaxGen times and then the pool is empty
 // for good: capacity * MaxGen allocations, never one more.
 template <std::uint32_t MaxGen>
@@ -172,10 +193,9 @@ void random_use_matches_the_model(std::uint64_t seed) {
       CHECK(pool.validate(h) == (m.live && h.generation() == m.gen));
     }
     for (Index i = 0; i < capacity; ++i) {
-      // validate() knows generations, not occupancy: only a retired slot's
-      // rebuilt handle is refused.
+      // A handle rebuilt from the index is accepted only for a live slot.
       const Handle rebuilt = pool.handle_of(i);
-      CHECK(pool.validate(rebuilt) == !model[i].retired);
+      CHECK(pool.validate(rebuilt) == model[i].live);
     }
     CHECK(pool.free_slots() + pool.retired_slots() + [&] {
       Index n = 0;
@@ -205,6 +225,7 @@ int main() {
   freeing_a_stale_or_retired_handle_changes_nothing<1>();
   freeing_a_stale_or_retired_handle_changes_nothing<2>();
   freeing_a_stale_or_retired_handle_changes_nothing<3>();
+  freeing_a_handle_rebuilt_for_a_free_slot_changes_nothing();
   a_retired_slot_is_never_handed_out_again<1>();
   a_retired_slot_is_never_handed_out_again<2>();
   a_retired_slot_is_never_handed_out_again<3>();

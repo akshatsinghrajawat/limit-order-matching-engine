@@ -53,6 +53,10 @@ class Handle {
 // value an old handle still carries. Retired slots are lost capacity, so
 // the number a pool can hold is capacity() - retired_slots(). The default
 // MaxGen is the largest the handle can carry; tests pick small ones.
+//
+// A slot is live from allocate() to free(). validate() accepts a handle only
+// while its slot is live, so a handle rebuilt with handle_of() for a free
+// slot does not validate and cannot put the slot on the free list again.
 template <typename T, std::uint32_t MaxGen = std::numeric_limits<std::uint32_t>::max()>
 class FixedPool {
   static_assert(MaxGen >= 1, "a slot needs at least one live generation");
@@ -66,7 +70,8 @@ class FixedPool {
                 "allocate() to start its lifetime.");
 
  public:
-  explicit FixedPool(Index capacity) : slots_(capacity), generation_(capacity, 0) {
+  explicit FixedPool(Index capacity)
+      : slots_(capacity), generation_(capacity, 0), live_(capacity, 0) {
     for (Index i = 0; i + 1 < capacity; ++i) slots_[i].next_free = i + 1;
     if (capacity > 0) slots_[capacity - 1].next_free = kNilIndex;
     free_head_ = capacity > 0 ? 0 : kNilIndex;
@@ -80,6 +85,7 @@ class FixedPool {
     Index idx = free_head_;
     free_head_ = slots_[idx].next_free;
     slots_[idx].value = value;
+    live_[idx] = 1;
     return make_handle(idx, generation_[idx]);
   }
 
@@ -90,6 +96,7 @@ class FixedPool {
   void free(Handle h) {
     if (!validate(h)) return;
     Index idx = h.index();
+    live_[idx] = 0;
     const std::uint32_t g = generation_[idx];
     if (g + 1 < MaxGen) {
       generation_[idx] = g + 1;
@@ -108,9 +115,11 @@ class FixedPool {
     return validate(h) ? &slots_[h.index()].value : nullptr;
   }
 
+  // True for a handle to an order the pool holds now: its slot is live and
+  // the generation is the slot's current one. A retired slot is never live.
   bool validate(Handle h) const {
-    return h.valid() && h.index() < slots_.size() && h.generation() < MaxGen &&
-           h.generation() == generation_[h.index()];
+    return h.valid() && h.index() < slots_.size() &&
+           h.generation() == generation_[h.index()] && live_[h.index()] != 0;
   }
 
   // Direct access by raw index, skipping the generation check. Only for
@@ -127,7 +136,8 @@ class FixedPool {
   // tracks Index per ADR-004). free()/get() need a generation-checked
   // Handle, not a bare index -- this is the bridge between the two.
   // The slot's current generation is used as is, so the handle of a retired
-  // slot carries MaxGen and fails validate().
+  // slot carries MaxGen. Neither that handle nor the handle of a free slot
+  // passes validate().
   Handle handle_of(Index idx) const {
     assert(idx < slots_.size());
     return make_handle(idx, generation_[idx]);
@@ -162,6 +172,7 @@ class FixedPool {
 
   std::vector<Slot> slots_;
   std::vector<std::uint32_t> generation_;
+  std::vector<std::uint8_t> live_;
   Index free_head_ = kNilIndex;
   Index retired_ = 0;
 };
