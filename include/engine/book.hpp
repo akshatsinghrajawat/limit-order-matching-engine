@@ -50,7 +50,11 @@ class Book {
   // simplest deterministic policy: no relinking of the resting side is
   // needed to prove correct, because the resting side is never touched.
   struct AddResult {
-    bool accepted = false;  // false only means "duplicate order_id" or "qty == 0" today
+    // True when the command was valid and ran. False for a side or time in
+    // force that does not exist, a zero quantity or a duplicate order_id. A
+    // FOK that finds too little is accepted: nothing trades or rests, which
+    // trades and resting_qty show.
+    bool accepted = false;
     std::vector<Trade> trades;
     Qty resting_qty = 0;  // 0 if fully filled, STP-rejected, pool-exhausted, or non-marketable-and-rested-elsewhere
     bool stp_rejected = false;  // true if a self-match stopped crossing early
