@@ -588,6 +588,12 @@ check replay-oom-not-caught 1 \
 check replay-oom-not-reported 1 \
   'out.limit = Limit::OutOfMemory;' \
   'out.limit = Limit::None;'
+check replay-oom-keeps-partial-result 2 \
+  'out = Replayed{};' \
+  ';'
+check replay-oom-stop-not-ok 1 \
+  'out.stop = journal::Status::Ok;' \
+  ';'
 check replay-trade-reserve-dropped 1 \
   'scratch.trades.reserve(reader.pool_capacity());' \
   ';'
