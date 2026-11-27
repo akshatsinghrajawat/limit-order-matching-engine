@@ -163,3 +163,18 @@ is a prefix of the unlimited run, byte for byte.
 in 4096-byte chunks, so a file over the bound is refused (`TooLarge`) without
 being held in memory. The vector's capacity stays under twice the bound. The
 two-argument `load` is the same read with no bound.
+
+## Addendum, 2026-11-27: running out of memory during replay
+
+`replay()` built the book and the trade buffer inside a handler for
+`std::bad_alloc` and reported a failure as `Limit::OutOfMemory`. The rest of
+the replay was outside it: the log, the staging buffer and the serialized
+book could still throw, and a caller that relied on the return value and the
+`Limit` got an exception instead.
+
+The handler now covers the whole replay. A failed allocation anywhere returns
+false with `limit` set to `OutOfMemory` and `stop` `Ok`, and nothing else in
+the result is set. A log or a book left from before the failure would look like
+the prefix a limit stop leaves, so it is not kept. The one exception `replay()`
+can still throw is `std::runtime_error`, for a log line that cannot be
+formatted.

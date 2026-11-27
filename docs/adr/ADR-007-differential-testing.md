@@ -56,7 +56,7 @@ Accepted at M2.
 
 The list this ADR describes had 19 mutants in `book.hpp`. It was 84 across
 `book.hpp`, `id_map.hpp`, `price_levels.hpp`, `journal.hpp` and `replay.hpp`
-before the hardening series, and is 167 across nine headers now:
+before the hardening series, and is 169 across nine headers now:
 
 | header             | mutants |
 | ------------------ | ------: |
@@ -68,7 +68,7 @@ before the hardening series, and is 167 across nine headers now:
 | `journal.hpp`      |      28 |
 | `types.hpp`        |       4 |
 | `command.hpp`      |       8 |
-| `replay.hpp`       |      40 |
+| `replay.hpp`       |      42 |
 
 What changed in how the check works:
 
@@ -86,4 +86,4 @@ What changed in how the check works:
   and relies on ASan. A mutant that survives is either a gap in the tests or
   one of these, and has to be looked at either way.
 - A full run takes about 45 seconds per mutant on the machine it was timed
-  on, about two hours for 167, so the CI job's limit is 240 minutes.
+  on, about two hours for 169, so the CI job's limit is 240 minutes.

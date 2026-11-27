@@ -173,7 +173,7 @@ inline std::string serialize_book(const Book& book) {
 enum class Limit : std::uint8_t {
   None,
   PoolCapacity,  // the header asks for more pool slots than ReplayLimits allows
-  OutOfMemory,   // building the book or reserving the trade buffer failed
+  OutOfMemory,   // an allocation failed while replaying
   JournalBytes,  // the journal is longer than ReplayLimits allows
   Commands,      // the journal holds more commands than ReplayLimits allows
   EventLogBytes, // the next command's lines would take the log past ReplayLimits
@@ -210,6 +210,11 @@ struct Replayed {
 // bad header, out.limit for a limit. A damaged tail is not a failure:
 // out.stop reports it and everything before it is replayed.
 //
+// An allocation that fails at any point also returns false, with out.limit
+// OutOfMemory and out.stop Ok. Nothing else in out is set, whatever had been
+// replayed by then: a log or a book cut short by the failure would pass for
+// a prefix of the full run.
+//
 // A limit reached while replaying is not a failure either. out.limit names
 // it, out.stop is Ok, and what was replayed is a prefix of what an unlimited
 // run produces, byte for byte. The command limit stops before the command
@@ -217,9 +222,8 @@ struct Replayed {
 // lines do not fit: commands, valid_bytes and book include that command,
 // and logged and log do not, so logged is commands - 1.
 //
-// Throws std::bad_alloc if the log or the staging buffer cannot grow, and
-// std::runtime_error if a log line cannot be formatted. A journal with a
-// larger log than the bound is stopped before it grows that far, not caught
+// Throws std::runtime_error if a log line cannot be formatted. A journal with
+// a larger log than the bound is stopped before it grows that far, not caught
 // after.
 inline bool replay(const std::uint8_t* data, std::size_t size, Replayed& out,
                    const ReplayLimits& limits = ReplayLimits{}) {
@@ -242,35 +246,37 @@ inline bool replay(const std::uint8_t* data, std::size_t size, Replayed& out,
   try {
     book.emplace(reader.pool_capacity());
     scratch.trades.reserve(reader.pool_capacity());
+
+    // One command's lines are built apart from the log and appended whole, so
+    // the log never ends part way through a command.
+    std::string staged;
+    Command c;
+    std::size_t good = reader.valid_bytes();
+    while ((out.stop = reader.next(c)) == journal::Status::Ok) {
+      if (out.commands >= limits.max_commands) {
+        out.limit = Limit::Commands;
+        break;
+      }
+      const Outcome o = apply(*book, c, scratch);
+      ++out.commands;
+      good = reader.valid_bytes();
+      staged.clear();
+      append_events(staged, out.commands - 1, c, o, scratch.trades);
+      if (staged.size() > limits.max_event_log_bytes - out.log.size()) {
+        out.limit = Limit::EventLogBytes;
+        break;
+      }
+      out.log.append(staged);
+      ++out.logged;
+    }
+    out.valid_bytes = out.limit == Limit::None ? reader.valid_bytes() : good;
+    out.book = serialize_book(*book);
   } catch (const std::bad_alloc&) {
+    out = Replayed{};
+    out.stop = journal::Status::Ok;
     out.limit = Limit::OutOfMemory;
     return false;
   }
-
-  // One command's lines are built apart from the log and appended whole, so
-  // the log never ends part way through a command.
-  std::string staged;
-  Command c;
-  std::size_t good = reader.valid_bytes();
-  while ((out.stop = reader.next(c)) == journal::Status::Ok) {
-    if (out.commands >= limits.max_commands) {
-      out.limit = Limit::Commands;
-      break;
-    }
-    const Outcome o = apply(*book, c, scratch);
-    ++out.commands;
-    good = reader.valid_bytes();
-    staged.clear();
-    append_events(staged, out.commands - 1, c, o, scratch.trades);
-    if (staged.size() > limits.max_event_log_bytes - out.log.size()) {
-      out.limit = Limit::EventLogBytes;
-      break;
-    }
-    out.log.append(staged);
-    ++out.logged;
-  }
-  out.valid_bytes = out.limit == Limit::None ? reader.valid_bytes() : good;
-  out.book = serialize_book(*book);
   return true;
 }
 

@@ -274,6 +274,45 @@ void a_failed_allocation_while_building_is_reported_as_out_of_memory() {
   CHECK(ok.limit == replay::Limit::None);
 }
 
+// An allocation that fails after the book is built, in the log, the staging
+// buffer or the serialized book, is reported the same way. Every allocation
+// of a full replay is made to fail in turn. Nothing but the limit and stop is
+// left in the result, since a log or a book cut short would pass for a prefix.
+void a_failed_allocation_anywhere_in_a_replay_is_reported_as_out_of_memory() {
+  const auto bytes = stream::journal_bytes(kCapacity, stream::make(11, 60));
+
+  replay::Replayed whole;
+  std::size_t total = 0;
+  {
+    Armed armed(false);
+    CHECK(replay::replay(bytes.data(), bytes.size(), whole));
+    total = armed.allocations();
+  }
+  CHECK(whole.limit == replay::Limit::None && whole.commands == 60);
+
+  for (std::size_t k = 1; k <= total; ++k) {
+    replay::Replayed r;
+    bool returned = false;
+    bool threw = false;
+    {
+      FailNth fail(k);
+      try {
+        returned = replay::replay(bytes.data(), bytes.size(), r);
+      } catch (const std::bad_alloc&) {
+        threw = true;
+      }
+    }
+    CHECK(!threw && !returned);
+    CHECK(r.limit == replay::Limit::OutOfMemory && r.stop == journal::Status::Ok);
+    CHECK(r.commands == 0 && r.logged == 0 && r.valid_bytes == 0);
+    CHECK(r.log.empty() && r.book.empty());
+  }
+
+  replay::Replayed again;
+  CHECK(replay::replay(bytes.data(), bytes.size(), again));
+  CHECK(again.log == whole.log && again.book == whole.book);
+}
+
 // The journal-first loop, stopped after each command in turn: replaying what
 // the journal holds gives the same book and the same log as the loop, and
 // the numbers the next commands receive are the same too. Two commands
@@ -379,6 +418,7 @@ int main() {
   replaying_the_journal_after_any_stop_matches_the_loop();
   a_capacity_far_over_the_limit_allocates_nothing();
   a_failed_allocation_while_building_is_reported_as_out_of_memory();
+  a_failed_allocation_anywhere_in_a_replay_is_reported_as_out_of_memory();
 #ifdef HAVE_FORK
   a_failed_allocation_ends_the_process_and_the_journal_replays();
 #else
