@@ -1,7 +1,8 @@
 // FixedPool slot retirement: a slot freed at its last generation leaves
 // service for good, so the generation counter never wraps to a value an old
 // handle still carries. The pool is instantiated with small maximums here;
-// the default maximum is 2^32 - 1 and cannot be reached in a test.
+// the default maximum is 2^32 - 1 and cannot be reached in a test. Handles
+// rebuilt for free slots and a corrupted free list are checked here too.
 //
 // CHECK instead of assert so a Release build (-DNDEBUG) still verifies.
 #include <cstddef>
@@ -12,6 +13,7 @@
 
 #include "engine/pool.hpp"
 #include "engine/types.hpp"
+#include "pool_access.hpp"
 
 #define CHECK(c)                                                                 \
   do {                                                                           \
@@ -205,6 +207,27 @@ void random_use_matches_the_model(std::uint64_t seed) {
   }
 }
 
+// A free list that no member function produces: a link to the slot one past
+// the end, a head far outside the pool, and a loop. free_slots() reports each
+// as capacity + 1 without reading outside the slots.
+void a_corrupted_free_list_is_reported_not_followed() {
+  {
+    FixedPool<Order> pool(4);
+    FixedPoolAccess::set_next_free(pool, 0, 4);
+    CHECK(pool.free_slots() == 5);
+  }
+  {
+    FixedPool<Order> pool(4);
+    FixedPoolAccess::set_free_head(pool, 9);
+    CHECK(pool.free_slots() == 5);
+  }
+  {
+    FixedPool<Order> pool(4);
+    FixedPoolAccess::set_next_free(pool, 3, 0);  // the last free slot links back to the first
+    CHECK(pool.free_slots() == 5);
+  }
+}
+
 // With the default maximum nothing retires in any run a test can afford.
 void the_default_maximum_retires_nothing_in_ordinary_use() {
   FixedPool<Order> pool(4);
@@ -234,6 +257,7 @@ int main() {
     random_use_matches_the_model<2>(seed);
     random_use_matches_the_model<3>(seed);
   }
+  a_corrupted_free_list_is_reported_not_followed();
   the_default_maximum_retires_nothing_in_ordinary_use();
   std::puts("pool ok");
 }
