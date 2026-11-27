@@ -87,3 +87,25 @@ What changed in how the check works:
   one of these, and has to be looked at either way.
 - A full run takes about 45 seconds per mutant on the machine it was timed
   on, about two hours for 170, so the CI job's limit is 240 minutes.
+
+## Addendum, 2026-11-27: invalid commands in the fuzzer
+
+ADR-011 says a command with a side, a time in force or a kind that does not
+exist is refused and takes no `seq_no`. Only unit tests held the engine to
+that: the fuzzer never drew such a value, and the oracle had no rule for one.
+`fuzz_diff` has a third profile, `invalid`, that turns about one command in
+ten into one of these, and the oracle refuses them without taking a number.
+The default and `boundary` profiles draw exactly what they did.
+
+A bad side or time in force goes to both implementations as an add. A bad
+kind has no entry point on the book, so it goes through `replay::apply`, and
+the oracle is not called; the check is that the book reports no effect. A
+`seq_no` that was taken for a refused command is not seen at the command. It
+shows as the next trade or resting order carrying a number one too high, so
+the profile needs the stream to go on after each one.
+
+The run counts each of the three and exits 2 if one was never drawn. The
+statistic that counted refused orders under the name `invalid_rejected` is
+now `rejected`, since it only ever meant a zero quantity or a duplicate id,
+and the bad commands have counts of their own. The exhaustive passes are
+unchanged: their alphabets hold valid commands only.

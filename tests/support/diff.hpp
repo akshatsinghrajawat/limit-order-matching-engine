@@ -15,6 +15,8 @@
 #include <vector>
 
 #include "engine/book.hpp"
+#include "engine/command.hpp"
+#include "engine/replay.hpp"
 #include "oracle.hpp"
 
 namespace diff {
@@ -43,10 +45,14 @@ class Rng {
   std::uint64_t state_;
 };
 
-enum class Kind : std::uint8_t { Limit, Market, Cancel, Modify };
+// Unknown is a command whose kind byte is not one of the four (ADR-011).
+// The engine's entry points take no kind, so it goes in through
+// replay::apply, and raw_kind is the byte it carries.
+enum class Kind : std::uint8_t { Limit, Market, Cancel, Modify, Unknown };
 
 struct Op {
   Kind kind = Kind::Limit;
+  std::uint8_t raw_kind = 0;  // Unknown only
   OrderId id = 0;
   Side side = Side::Buy;
   Price price = 0;
@@ -56,29 +62,47 @@ struct Op {
 };
 
 inline std::string describe(const Op& op) {
-  static const char* kinds[] = {"limit", "market", "cancel", "modify"};
+  static const char* kinds[] = {"limit", "market", "cancel", "modify", "unknown"};
+  static const char* sides[] = {"buy", "sell"};
   static const char* tifs[] = {"GTC", "IOC", "FOK"};
+  const unsigned side = static_cast<unsigned>(op.side);
+  const unsigned tif = static_cast<unsigned>(op.tif);
+  char side_text[16];
+  char tif_text[16];
+  if (side < 2) std::snprintf(side_text, sizeof side_text, "%s", sides[side]);
+  else std::snprintf(side_text, sizeof side_text, "invalid(%u)", side);
+  if (tif < 3) std::snprintf(tif_text, sizeof tif_text, "%s", tifs[tif]);
+  else std::snprintf(tif_text, sizeof tif_text, "invalid(%u)", tif);
   char buf[160];
+  if (op.kind == Kind::Unknown) {
+    std::snprintf(buf, sizeof buf, "unknown kind=%u id=%llu", static_cast<unsigned>(op.raw_kind),
+                  static_cast<unsigned long long>(op.id));
+    return buf;
+  }
   std::snprintf(buf, sizeof buf, "%s id=%llu side=%s price=%lld qty=%u acct=%u tif=%s",
-                kinds[static_cast<int>(op.kind)], static_cast<unsigned long long>(op.id),
-                op.side == Side::Buy ? "buy" : "sell", static_cast<long long>(op.price),
-                op.qty, op.account, tifs[static_cast<int>(op.tif)]);
+                kinds[static_cast<int>(op.kind)], static_cast<unsigned long long>(op.id), side_text,
+                static_cast<long long>(op.price), op.qty, op.account, tif_text);
   return buf;
 }
 
 // Counts of the interesting paths taken, so a run can show it was not
 // vacuous (a fuzzer that never self-trades proves nothing about STP).
+// `rejected` is an order the book refused for a zero quantity or a duplicate
+// id. The bad_* counts are commands that are not valid at all (ADR-011): a
+// side, a time in force or a kind that does not exist.
 struct Stats {
   std::uint64_t ops = 0, trades = 0, stp = 0, fok_rejected = 0, pool_exhausted = 0;
-  std::uint64_t modify_ok = 0, cancel_ok = 0, invalid_rejected = 0, modify_crossing_rejected = 0;
+  std::uint64_t modify_ok = 0, cancel_ok = 0, rejected = 0, modify_crossing_rejected = 0;
+  std::uint64_t bad_side = 0, bad_tif = 0, bad_kind = 0;
   // FOK orders for which the oracle could reach 2^32 lots or more.
   std::uint64_t fok_wide = 0;
 
   void add(const Stats& o) {
     ops += o.ops; trades += o.trades; stp += o.stp; fok_rejected += o.fok_rejected;
     pool_exhausted += o.pool_exhausted; modify_ok += o.modify_ok; cancel_ok += o.cancel_ok;
-    invalid_rejected += o.invalid_rejected;
+    rejected += o.rejected;
     modify_crossing_rejected += o.modify_crossing_rejected;
+    bad_side += o.bad_side; bad_tif += o.bad_tif; bad_kind += o.bad_kind;
     fok_wide += o.fok_wide;
   }
 };
@@ -125,6 +149,22 @@ class Pair {
         stats.modify_crossing_rejected += !a && op.qty > 0 && ref.has(op.id);
         return {};
       }
+      case Kind::Unknown: {
+        // The oracle has no entry point for a kind that does not exist, so
+        // it is not called: its state is the reference. The book has to
+        // refuse the command and leave itself as it was, including its next
+        // seq_no, which the next trade or resting order would expose.
+        ++stats.bad_kind;
+        engine::Command c;
+        c.kind = static_cast<engine::CommandKind>(op.raw_kind);
+        c.id = op.id;
+        const engine::replay::Outcome o = engine::replay::apply(book, c, result);
+        if (o.ok || o.resting_qty != 0 || o.stp_rejected || o.pool_exhausted || result.accepted ||
+            !result.trades.empty()) {
+          return "a command with an unknown kind had an effect";
+        }
+        return {};
+      }
     }
     return {};
   }
@@ -166,7 +206,11 @@ class Pair {
 
   template <typename E, typename O>
   std::string compare_add(const Op& op, const E& a, const O& b) {
-    if (!a.accepted) ++stats.invalid_rejected;
+    if (!a.accepted) {
+      if (static_cast<unsigned>(op.side) > 1) ++stats.bad_side;
+      else if (op.kind == Kind::Limit && static_cast<unsigned>(op.tif) > 2) ++stats.bad_tif;
+      else ++stats.rejected;
+    }
     if (a.stp_rejected) ++stats.stp;
     if (a.pool_exhausted) ++stats.pool_exhausted;
     if (op.tif == TimeInForce::FOK && op.kind == Kind::Limit && a.accepted && a.trades.empty()) {
@@ -210,12 +254,13 @@ class Pair {
   }
 };
 
-// Which quantities the generator draws. Default is what the seeds in
-// ctest, CI and the golden journal were produced with, and its draws must
-// not change. Boundary mixes in the values where a 32-bit sum or compare
-// behaves differently from a 64-bit one: 1, powers of two and their
-// neighbours, and the top of the range.
-enum class QtyProfile : std::uint8_t { Default, Boundary };
+// What the generator draws. Default is what the seeds in ctest, CI and the
+// golden journal were produced with, and its draws must not change. Boundary
+// mixes in the values where a 32-bit sum or compare behaves differently from
+// a 64-bit one: 1, powers of two and their neighbours, and the top of the
+// range. Invalid turns about one command in ten into one that is not valid:
+// a side, a time in force or a kind that does not exist (ADR-011).
+enum class Profile : std::uint8_t { Default, Boundary, Invalid };
 
 inline std::vector<Qty> boundary_quantities() {
   constexpr Qty kMax = std::numeric_limits<Qty>::max();
@@ -238,9 +283,9 @@ inline std::vector<Qty> boundary_quantities() {
 // already gone.
 class Generator {
  public:
-  explicit Generator(std::uint64_t seed, QtyProfile profile = QtyProfile::Default)
+  explicit Generator(std::uint64_t seed, Profile profile = Profile::Default)
       : rng_(seed), profile_(profile) {
-    if (profile_ == QtyProfile::Boundary) boundary_ = boundary_quantities();
+    if (profile_ == Profile::Boundary) boundary_ = boundary_quantities();
   }
 
   Op next() {
@@ -286,14 +331,34 @@ class Generator {
         op.qty = quantity(8);
       }
     }
+    if (profile_ == Profile::Invalid) spoil(op);
     return op;
   }
 
  private:
+  // Makes an operation that is not valid out of one that is, about one time
+  // in ten. A side or a time in force is only spoiled on a command that
+  // carries one; a cancel or a modify has neither, so those take the kind.
+  // The id was already issued, so a later operation can name it: the book
+  // must not have remembered it.
+  void spoil(Op& op) {
+    if (rng_.below(100) >= 10) return;
+    const std::uint64_t which = rng_.below(3);
+    if (which == 0 && (op.kind == Kind::Limit || op.kind == Kind::Market)) {
+      op.side = static_cast<Side>(2 + rng_.below(254));
+    } else if (which == 1 && op.kind == Kind::Limit) {
+      op.tif = static_cast<TimeInForce>(3 + rng_.below(253));
+    } else if (which == 2) {
+      const std::uint64_t v = rng_.below(252);  // 0, then 5 to 255: not 1 to 4
+      op.kind = Kind::Unknown;
+      op.raw_kind = static_cast<std::uint8_t>(v == 0 ? 0 : v + 4);
+    }
+  }
+
   // A quantity of 1..span from one draw, which is all the Default profile
   // does. Boundary replaces half of them with a value from boundary_.
   Qty quantity(std::uint64_t span) {
-    if (profile_ == QtyProfile::Boundary && rng_.below(100) < 50) {
+    if (profile_ == Profile::Boundary && rng_.below(100) < 50) {
       return boundary_[static_cast<std::size_t>(rng_.below(boundary_.size()))];
     }
     return 1 + static_cast<Qty>(rng_.below(span));
@@ -325,7 +390,7 @@ class Generator {
   }
 
   Rng rng_;
-  QtyProfile profile_;
+  Profile profile_;
   std::vector<Qty> boundary_;
   OrderId next_id_ = 0;
   std::vector<OrderId> issued_;

@@ -168,9 +168,18 @@ class Oracle {
     return total;
   }
 
+  // ADR-011: a side or a time in force that does not exist is not a command.
+  // It takes no seq_no and changes nothing. Written out here rather than
+  // taken from the engine, so the two do not share the check.
+  static bool exists(Side s) { return s == Side::Buy || s == Side::Sell; }
+  static bool exists(TimeInForce t) {
+    return t == TimeInForce::GTC || t == TimeInForce::IOC || t == TimeInForce::FOK;
+  }
+
   Result submit(OrderId id, Side side, bool has_limit, Price limit, Qty qty,
                 std::uint32_t account, TimeInForce tif) {
     Result r;
+    if (!exists(side) || !exists(tif)) return r;
     const SeqNo seq = next_seq_++;
     if (qty == 0 || find(id) != npos) return r;
     r.accepted = true;

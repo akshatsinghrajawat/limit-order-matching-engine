@@ -200,6 +200,21 @@ static void every_command_takes_a_sequence_number() {
   CHECK(r.trades[0].trade_id + 1 == r.trades[1].trade_id);
 }
 
+// ADR-011: a side or time in force that does not exist is not a command, so
+// it changes nothing and does not take a seq_no.
+static void an_invalid_side_or_time_in_force_takes_no_sequence_number() {
+  Oracle o(16);
+  const Side bad_side = static_cast<Side>(2);
+  const TimeInForce bad_tif = static_cast<TimeInForce>(3);
+  CHECK(!o.add_limit(1, bad_side, 100, 1, A, GTC).accepted);        // no number
+  CHECK(!o.add_limit(2, Side::Buy, 100, 1, A, bad_tif).accepted);   // no number
+  CHECK(!o.add_market(3, bad_side, 1, A).accepted);                 // no number
+  CHECK(o.snapshot().empty());
+  o.add_limit(4, Side::Buy, 100, 1, A, GTC);                        // seq 0
+  CHECK(o.snapshot()[0].seq_no == 0);
+  CHECK(!o.has(1) && !o.has(2) && !o.has(3));
+}
+
 // ADR-009: a modify that would trade is refused and leaves the order where
 // it was. Touching the opposite best counts as crossing.
 static void modify_that_would_cross_is_rejected() {
@@ -236,6 +251,7 @@ int main() {
   rejections_leave_state_alone();
   capacity_exhaustion_is_a_clean_rejection();
   every_command_takes_a_sequence_number();
+  an_invalid_side_or_time_in_force_takes_no_sequence_number();
   modify_that_would_cross_is_rejected();
   std::printf("oracle self-check: all passed\n");
   return 0;
