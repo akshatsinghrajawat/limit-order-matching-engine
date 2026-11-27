@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <vector>
 
 #include "command.hpp"
@@ -44,6 +45,18 @@ inline std::uint64_t get(const std::uint8_t* in, int bytes) {
   std::uint64_t v = 0;
   for (int i = 0; i < bytes; ++i) v |= static_cast<std::uint64_t>(in[i]) << (8 * i);
   return v;
+}
+
+// A price is stored as the 64 bits of its two's complement value. The byte
+// order is settled by get(); this only reads the assembled bits as a signed
+// number. Converting an unsigned value above INT64_MAX with static_cast is
+// implementation-defined before C++20.
+inline Price get_price(const std::uint8_t* in) {
+  static_assert(sizeof(Price) == sizeof(std::uint64_t), "a price is stored in 8 bytes");
+  const std::uint64_t bits = get(in, 8);
+  Price price;
+  std::memcpy(&price, &bits, sizeof price);
+  return price;
 }
 
 // Bytes after the kind byte and before the checksum, or 0 for a kind that
@@ -178,7 +191,7 @@ class Reader {
         if (p[0] > 1 || p[1] > 2) return Status::BadField;
         c.side = static_cast<Side>(p[0]);
         c.tif = static_cast<TimeInForce>(p[1]);
-        c.price = static_cast<Price>(detail::get(p + 2, 8));
+        c.price = detail::get_price(p + 2);
         c.qty = static_cast<Qty>(detail::get(p + 10, 4));
         c.account = static_cast<std::uint32_t>(detail::get(p + 14, 4));
         break;
@@ -191,7 +204,7 @@ class Reader {
       case CommandKind::Cancel:
         break;
       case CommandKind::Modify:
-        c.price = static_cast<Price>(detail::get(p, 8));
+        c.price = detail::get_price(p);
         c.qty = static_cast<Qty>(detail::get(p + 8, 4));
         break;
     }
