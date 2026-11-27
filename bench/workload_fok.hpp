@@ -13,6 +13,12 @@
 // while the book offers `levels * per_level` orders in reach, so the cost
 // of walking past the boundary is the cost the workload measures.
 //
+// That is the best case for a pre-check that stops once the quantity is
+// covered. The third scenario is its worst: the fill-or-kill asks for one lot
+// more than the whole opposite side holds, so the walk reads every order in
+// reach and the order is rejected. Nothing trades and the book does not
+// change, so there is no refill and a round is the one command.
+//
 // Sides alternate. generate_fok() is a pure function of its parameters; it
 // takes no seed because nothing in it is random.
 #include <cstddef>
@@ -37,15 +43,26 @@ struct W2Params {
   std::uint32_t levels = 2;
   std::uint32_t per_level = 2;
   engine::Qty order_qty = 10;
+  engine::Qty fok_qty = 0;  // 0: one resting order's quantity
 };
 
 // A shallow and a deep book. The deep one has 4,000 orders per side in reach.
 inline constexpr W2Params kW2Shallow{100000, 2, 2, 10};
 inline constexpr W2Params kW2Deep{100000, 500, 8, 10};
 
+// The deep book again, with a fill-or-kill for one lot more than the 40,000
+// the opposite side holds: it walks all 4,000 orders and is rejected.
+inline constexpr W2Params kW2DeepFull{100000, 500, 8, 10, 500 * 8 * 10 + 1};
+
+// Whether the fill-or-kill of a scenario can fill. One that cannot leaves the
+// book as it was, so a round of it is the fill-or-kill alone.
+inline constexpr bool fills(const W2Params& p) {
+  return p.fok_qty <= static_cast<std::uint64_t>(p.levels) * p.per_level * p.order_qty;
+}
+
 struct W2Stream {
   std::vector<FokCmd> setup;   // rests the book
-  std::vector<FokCmd> rounds;  // FOK, replenish, FOK, replenish, ...
+  std::vector<FokCmd> rounds;  // FOK, replenish, FOK, replenish, ...; only the FOKs if it cannot fill
 };
 
 // The taker's account is above every id, so it matches no resting order.
@@ -81,8 +98,11 @@ inline W2Stream generate_fok(const W2Params& p, std::size_t round_count) {
   const engine::Price reach = static_cast<engine::Price>(p.levels);
   for (std::size_t r = 0; r < round_count; ++r) {
     const bool buy = r % 2 == 0;
-    s.rounds.push_back(order(buy ? Side::Buy : Side::Sell, buy ? p.mid + reach : p.mid - reach, TimeInForce::FOK,
-                             kW2TakerAccount));
+    FokCmd fok = order(buy ? Side::Buy : Side::Sell, buy ? p.mid + reach : p.mid - reach, TimeInForce::FOK,
+                       kW2TakerAccount);
+    if (p.fok_qty != 0) fok.qty = p.fok_qty;
+    s.rounds.push_back(fok);
+    if (!fills(p)) continue;
     FokCmd refill = order(buy ? Side::Sell : Side::Buy, buy ? p.mid + 1 : p.mid - 1, TimeInForce::GTC, 0);
     refill.account = static_cast<std::uint32_t>(refill.id);
     s.rounds.push_back(refill);

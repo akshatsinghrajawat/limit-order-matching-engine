@@ -1,6 +1,7 @@
 // Usage: bench_fok <label> [rounds] [cpu] > bench/results/<name>.csv
 //
-// Runs W2 (bench/workload_fok.hpp) on a shallow and on a deep book and
+// Runs W2 (bench/workload_fok.hpp) on a shallow book, on a deep one, and on a
+// deep one where the fill-or-kill is rejected after walking all of it, and
 // reports the latency of the fill-or-kill command alone; the order that
 // refills the book is not timed. Same build and machine conditions as
 // bench_w1: -DENABLE_SANITIZERS=OFF -DCMAKE_BUILD_TYPE=Release, an idle core,
@@ -58,7 +59,8 @@ int main(int argc, char** argv) {
   out << "# latency_timing: per-op rdtscp+lfence around the FOK only, timer overhead not subtracted\n";
   out << "scenario,orders_in_reach,fok_samples,p50_ns,p99_ns,p999_ns,max_ns\n";
 
-  const Scenario scenarios[] = {{"shallow", bench::kW2Shallow}, {"deep", bench::kW2Deep}};
+  const Scenario scenarios[] = {
+      {"shallow", bench::kW2Shallow}, {"deep", bench::kW2Deep}, {"deep_full", bench::kW2DeepFull}};
   for (const Scenario& sc : scenarios) {
     const bench::W2Stream stream = bench::generate_fok(sc.params, rounds);
     engine::Book book(bench::kBookCapacity);
@@ -66,21 +68,22 @@ int main(int argc, char** argv) {
     result.trades.reserve(bench::kBookCapacity);
     for (const bench::FokCmd& c : stream.setup) send(book, result, c);
 
-    const std::size_t warmup = stream.rounds.size() / 10 / 2 * 2;  // whole rounds only
+    const std::size_t stride = bench::fills(sc.params) ? 2 : 1;  // a round is the FOK and, if it filled, the refill
+    const std::size_t warmup = stream.rounds.size() / 10 / stride * stride;  // whole rounds only
     std::vector<std::uint64_t> ticks;
-    ticks.reserve(stream.rounds.size() / 2);
+    ticks.reserve(stream.rounds.size() / stride);
     std::uint64_t trades = 0;
-    for (std::size_t i = 0; i < stream.rounds.size(); i += 2) {
+    for (std::size_t i = 0; i < stream.rounds.size(); i += stride) {
       const std::uint64_t start = bench::tsc_now();
       send(book, result, stream.rounds[i]);
       const std::uint64_t end = bench::tsc_now();
       trades += result.trades.size();
-      if (!result.accepted || result.trades.size() != 1) {
-        std::fputs("a fill-or-kill did not fill one order: the workload and the engine disagree\n", stderr);
+      if (!result.accepted || result.trades.size() != (stride == 2 ? 1u : 0u)) {
+        std::fputs("a fill-or-kill did not do what its scenario says: the workload and the engine disagree\n", stderr);
         return 1;
       }
       if (i >= warmup) ticks.push_back(end - start);
-      send(book, result, stream.rounds[i + 1]);
+      if (stride == 2) send(book, result, stream.rounds[i + 1]);
     }
     const bench::LatencyStats s = bench::stats_from(ticks, clock);
     char row[200];

@@ -194,6 +194,16 @@ by-value forms allocate for their trades, ADR-008).
   in `bench/results/`: three runs of the tree before and the tree after the
   early exit, interleaved with W1 runs of the commit before the hardening
   series and the one after it, in one session.
+
+  Shallow and deep are the best case for a pre-check that stops once the
+  quantity is covered, because the first order in reach covers the whole
+  FOK. A third scenario, `deep_full`, is the worst case: the same deep book
+  and a FOK for one lot more than the 40,000 the opposite side holds, so the
+  pre-check reads all 4,000 orders and the FOK is rejected. Nothing trades,
+  the book does not change, and a round is the FOK alone. It was added after
+  the first results, so the files above have two rows and later ones have
+  three. The streams of `shallow` and `deep` are unchanged and their hash is
+  still pinned.
 - Later workloads add: heavier cancel ratios (40%), bursty Poisson-arrival
   batches, deeper books. Each gets its own version number; no workload is
   silently modified in place.
