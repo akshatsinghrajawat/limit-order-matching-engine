@@ -310,6 +310,12 @@ check pool-free-keeps-slot-live 1 \
 check pool-validate-ignores-live 1 \
   ' && live_[h.index()] != 0;' \
   ';'
+check pool-free-list-link-unchecked 1 \
+  'if (i >= slots_.size() || ++n > slots_.size())' \
+  'if (++n > slots_.size())'
+check pool-free-list-link-off-by-one 1 \
+  'if (i >= slots_.size() ||' \
+  'if (i > slots_.size() ||'
 
 # The invariant checks (invariants.hpp). Each mutant stops one check from
 # reporting; the state that check exists for then reads as valid or as another

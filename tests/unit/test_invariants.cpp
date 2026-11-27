@@ -16,8 +16,9 @@
 #include "engine/level.hpp"
 #include "engine/pool.hpp"
 #include "engine/price_levels.hpp"
+#include "pool_access.hpp"
 
-#define CHECK(c)                                                                 \
+#define CHECK(c)                                                               \
   do {                                                                           \
     if (!(c)) {                                                                  \
       std::fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #c); \
@@ -199,6 +200,15 @@ void a_pool_slot_is_leaked() {
   is(r.violation(), "pool slots in use != orders linked into levels");
 }
 
+// The check counts free slots by walking the free list. A link outside the
+// pool has to come out as a violation, not as a read outside the slots.
+void a_free_list_link_points_outside_the_pool() {
+  Rig<> r;
+  fill(r);
+  FixedPoolAccess::set_next_free(r.pool, 4, kCap + 5);  // slot 4 heads the free list
+  is(r.violation(), "pool slots in use != orders linked into levels");
+}
+
 // "cycle in level list" cannot be reached. A list that loops back reaches a
 // node whose prev_idx is not the node just left, and that check comes first.
 void a_loop_in_a_level_is_reported_by_its_back_link() {
@@ -254,6 +264,7 @@ int main() {
   the_level_tail_is_not_the_last_order();
   the_id_map_holds_an_extra_entry();
   a_pool_slot_is_leaked();
+  a_free_list_link_points_outside_the_pool();
   a_loop_in_a_level_is_reported_by_its_back_link();
   a_retired_slot_is_not_a_leak();
   std::puts("invariants ok");
