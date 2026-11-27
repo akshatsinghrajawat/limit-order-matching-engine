@@ -593,6 +593,9 @@ cmake --build build-rel --parallel --target fuzz_diff exhaustive_diff
 # Boundary-biased quantity profile, as in the ctest differential_fuzz_boundary
 ./build-rel/fuzz_diff 10 20000 1 8 boundary
 
+# Invalid sides, times in force and kinds, as in the ctest differential_fuzz_invalid
+./build-rel/fuzz_diff 10 20000 1 8 invalid
+
 # Mutation check (slow: about 45 seconds per mutant, about two hours for all 170)
 bash tools/mutation_check.sh
 

@@ -18,6 +18,12 @@ inline engine::Command to_command(const diff::Op& op) {
     case diff::Kind::Market: return engine::market_command(op.id, op.side, op.qty, op.account);
     case diff::Kind::Cancel: return engine::cancel_command(op.id);
     case diff::Kind::Modify: return engine::modify_command(op.id, op.price, op.qty);
+    case diff::Kind::Unknown: {
+      engine::Command c;
+      c.kind = static_cast<engine::CommandKind>(op.raw_kind);
+      c.id = op.id;
+      return c;
+    }
   }
   return {};
 }
