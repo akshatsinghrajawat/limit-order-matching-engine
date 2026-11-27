@@ -354,6 +354,37 @@ void replaying_the_journal_after_any_stop_matches_the_loop() {
   std::remove(path);
 }
 
+// The same loop read at every stop with nothing after it. The journal a
+// stopped process leaves holds exactly the commands so far, and replaying it
+// gives the loop's log and book at that point. The test above replays after
+// each stop too, but always with two more commands behind it, so it never
+// reads a journal that ends at the stop itself.
+void replaying_the_bare_journal_at_each_stop_matches_the_loop() {
+  const char* path = "fail_stop_prefix.bin";
+  constexpr Index kSmall = 16;
+  const std::vector<Command> cmds = stream::make(11, 120);
+
+  loop::Loop l(path, kSmall);
+  CHECK(l.opened());
+  std::string log;
+  for (std::size_t k = 0; k <= cmds.size(); ++k) {
+    if (k > 0) {
+      CHECK(l.step(cmds[k - 1]) == AppendStatus::Ok);
+      replay::append_events(log, k - 1, cmds[k - 1], l.outcome(), l.scratch().trades);
+    }
+    std::vector<std::uint8_t> bytes;
+    CHECK(journal::load(path, bytes));
+    replay::Replayed rebuilt;
+    CHECK(replay::replay(bytes.data(), bytes.size(), rebuilt));
+    CHECK(rebuilt.stop == journal::Status::End);
+    CHECK(rebuilt.commands == k && rebuilt.logged == k);
+    CHECK(rebuilt.valid_bytes == bytes.size());
+    CHECK(rebuilt.log == log);
+    CHECK(rebuilt.book == replay::serialize_book(l.book()));
+  }
+  std::remove(path);
+}
+
 #ifdef HAVE_FORK
 // A process that fails an allocation inside apply() is gone. Rather than
 // wait for a real one, the child empties the result so its next trade has
@@ -416,6 +447,7 @@ int main() {
   the_injector_sees_the_allocations_a_reserve_prevents();
   no_entry_point_allocates_once_the_result_is_reserved();
   replaying_the_journal_after_any_stop_matches_the_loop();
+  replaying_the_bare_journal_at_each_stop_matches_the_loop();
   a_capacity_far_over_the_limit_allocates_nothing();
   a_failed_allocation_while_building_is_reported_as_out_of_memory();
   a_failed_allocation_anywhere_in_a_replay_is_reported_as_out_of_memory();
