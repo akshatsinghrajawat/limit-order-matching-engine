@@ -72,6 +72,9 @@ allocation at all on the largest sweep the pool allows. A check at each
   loop wrote replays to the same book and the same event log as the loop,
   including two trades that follow, which carry the next `seq_no` and
   trade ids.
+- At each of the 121 stops from none to 120 commands, the journal as it
+  stands, with nothing after it, replays to the loop's book and event log
+  at that point.
 - On POSIX, a forked child writes a command to the journal, then has the
   allocation for its first trade fail inside `apply`. It ends with
   `SIGABRT`, and the journal it left replays to the state of a run that
