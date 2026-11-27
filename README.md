@@ -604,7 +604,7 @@ cmake -S . -B build-allocs -DCMAKE_BUILD_TYPE=Release -DENABLE_SANITIZERS=OFF
 cmake --build build-allocs --target bench_allocs
 ./build-allocs/bench_allocs <label> 1 1000000
 
-# FOK workload W2 (shallow and deep books; quote it only from a pinned core)
+# FOK workload W2 (shallow, deep, and deep with a FOK that walks the whole book; quote it only from a pinned core)
 cmake --build build-allocs --target bench_fok
 ./build-allocs/bench_fok <label> 200000 <cpu> > bench/results/<name>.csv
 
