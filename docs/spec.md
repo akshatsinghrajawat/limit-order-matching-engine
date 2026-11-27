@@ -88,6 +88,10 @@ order's price** (never the taker's).
   pre-check and the fill attempt, so nothing could have touched the book in
   between even if the check had allowed it, and the entry points do not
   throw, so the fill cannot stop part way (Failure and recovery, below).
+  The shortfall is a refusal for lack of liquidity, not an invalid command:
+  the result is still `accepted`, with no trades and nothing resting.
+  `accepted` is false only for a side or time in force that does not exist,
+  a zero quantity or a duplicate order id.
 - If a limit order's residual cannot rest because the pool is full, only
   the residual is dropped and flagged; the trades it already made stand
   (ADR-009).

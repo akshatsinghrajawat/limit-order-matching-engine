@@ -2,7 +2,10 @@
 
 // An input to the book, in the form the journal stores it. Which fields mean
 // something depends on the kind; the others stay at their defaults, so two
-// commands compare equal exactly when they would do the same thing.
+// commands made by the constructors below compare equal exactly when they would
+// do the same thing. Equality compares every field: a command assembled by hand
+// with a value in a field its kind ignores, a side on a cancel say, does the
+// same thing and compares unequal.
 #include <cstdint>
 
 #include "types.hpp"

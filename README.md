@@ -48,7 +48,7 @@ After that came an 18-commit hardening series (commit subjects start with `M5:`)
 | M4 | Journal format, replay, golden-file CI | done |
 | M4 | Crash-recovery test (SIGKILL at random journal offsets) | not started |
 | M5 | O1 to O3: remove every hot-path allocation | done and measured (pinned core) |
-| M5 | Hardening series: input validation, fail-stop, bounded replay, capacity checks, slot retirement, invariant tests, FOK early exit | done and measured (pinned core): limit p50 +2.6%, deep FOK p50 about 100x lower |
+| M5 | Hardening series: input validation, fail-stop, bounded replay, capacity checks, slot retirement, invariant tests, FOK early exit | done and measured (pinned core): limit p50 +2.6%, deep FOK p50 about 100x lower (best case, section 10) |
 | Next | Find the cause of the p99.9 increase that arrived with O2 | not started |
 | Later | Page-table price levels (needs a price band in the spec) | not started, motivation weakened by the O3 measurements |
 | Later | SPSC ring buffers around the core, cache-line layout, prefetching, ingress batching | not started |
@@ -121,7 +121,7 @@ What to notice:
 
 - Order 5 buys at 102 but pays **101** for the first 15 lots: fills happen at the maker's price. Order 1 fills before order 2 at the same price (FIFO).
 - All three trades carry `seq=4`, the sequence number of the command that caused them. A command's sequence number is its position in the input (ADR-009).
-- Order 6 (FOK) finds 17 lots and needs 100, so it is rejected and the book is untouched. Order 7 (IOC) takes the same 17 lots and drops the rest.
+- Order 6 (FOK) finds 17 lots and needs 100, so it is refused for lack of liquidity: no trade, nothing rests, the book is untouched. `accepted=1` means the command was valid and ran; what it did is in `trades` and `rested`. Order 7 (IOC) takes the same 17 lots and drops the rest.
 - Moving order 4's bid to 100 would cross the resting ask at 100, so the modify is rejected and the book is never left crossed. Moving it to 98 with a smaller quantity is a legal reposition.
 - In the last two lines the same account is on both sides. The incoming buy is rejected (`stp=1`, no trades) and the resting sell is left alone.
 
@@ -177,10 +177,10 @@ When an incoming order reaches a resting order with the same account, the incomi
 
 ### Failure and recovery (S8, [ADR-012](docs/adr/ADR-012-failure-and-recovery.md))
 
-- The six `Book` entry points that change the book (`add_limit_order` and `add_market_order` in two forms each, `modify_order`, `cancel_order`) are `noexcept`. If something did throw, the command would be half applied, and nothing in the book could say which half. The process ends in `std::terminate` instead.
+- All six `Book` entry points that change the book (`add_limit_order` and `add_market_order` in two forms each, `modify_order`, `cancel_order`) are `noexcept`. If something did throw, the command would be half applied, and nothing in the book could say which half. The process ends in `std::terminate` instead.
 - The pool, id map and level arrays never grow. The one thing a command can grow is `AddResult::trades`, and a sweep makes at most one trade per resting order, so reserving the pool capacity once at startup means no command allocates. `replay::replay` and the reference loop in `tests/support/journal_loop.hpp` both do this.
 - The loop appends a command to the journal and applies it only if the append succeeded. Recovery is replay: after a stop, replaying the journal gives the state an uninterrupted run reaches.
-- What this does not cover: the by-value overloads still allocate and are not `noexcept`, nothing is `fsync`ed, and a journal cannot be reopened for appending (section 11).
+- What this does not cover: the by-value overloads are `noexcept` too, but they build their own `AddResult`, so an allocation that fails there ends the process instead of being avoided by the startup reserve. Nothing is `fsync`ed, and a journal cannot be reopened for appending (section 11).
 
 ### Determinism rules (S7)
 
@@ -217,11 +217,11 @@ The planned pipeline is deliberately last, so concurrency is added to a core tha
 
 | Piece | What it is | Why |
 | --- | --- | --- |
-| `FixedPool<Order>` | One vector allocated at construction, never resized. Free slots form an intrusive list threaded through the slots themselves | No allocator calls. Direct indexed access makes cancel and modify O(1) |
+| `FixedPool<Order>` | One vector allocated at construction, never resized. Free slots form an intrusive list threaded through the slots themselves | No allocator calls. A slot is reached by index, so unlinking an order is O(1); the cost of a whole operation is in the table under Complexity |
 | `Handle` | 64 bits: pool index in the low 32, generation in the high 32. The generation increments when a slot is freed | A stale handle fails validation instead of silently aliasing whatever order now occupies the slot. Tests 8b and 8c force this case. A slot whose generation would reach the maximum is retired and never reused, so a handle cannot come back to life after 2^32 frees ([ADR-001](docs/adr/ADR-001-order-storage.md)) |
 | `Order` | 48 bytes (measured), hot fields first: price, qty, next, prev, side. Cold fields after: id, account, seq_no | Under one 64-byte cache line, so a separate hot/cold array split would only add indirection |
 | `Level` | `price`, `head`, `tail` (pool indices) | An order's links live in the order itself, so a level is three words |
-| FIFO per level | Intrusive doubly linked list through pool slots | Append, cancel and fill-from-front are O(1) with no node allocation |
+| FIFO per level | Intrusive doubly linked list through pool slots | Append, unlink and fill-from-front of an order are O(1) with no node allocation; looking up or removing its level is not, see Complexity |
 | `IdMap` | Flat open-addressed table of 16-byte entries. Power-of-two size at least twice the pool capacity, linear probing, splitmix64 mixing, backward-shift erase, never grows. An insert past its capacity is refused in release builds too, not only asserted | Replaced `std::unordered_map`, which allocated a node per insert. No tombstones, so cancel-heavy workloads do not lengthen probe runs |
 | `PriceLevels` | One array per side sorted worst to best, so the best level is the last element. Allocated once for pool capacity + 1 levels. A new level is refused when the array is full, in release builds too | Matching touches the best level and sweeps remove from that end, so both are O(1) with no shifting. **Interim container, see below** |
 
@@ -336,7 +336,7 @@ flowchart TB
 | Invariant checker | After commands: list links agree in both directions, tails are right, no cycles, no empty levels, levels strictly ordered, each order sits at its own price and side, no zero-quantity resting order, sequence numbers increase within a level, the id map matches the pool exactly, pool slots in use equal linked orders (retired slots excluded), and the book is not crossed | `include/engine/invariants.hpp`, called through `Book::invariant_violation()` |
 | Invariant checker tests | Each reachable violation message is produced from a deliberately corrupted pool, level array or id map and compared by exact text, so a check that is deleted or inverted fails a test. The cycle message is unreachable behind the earlier link check and is documented as such | `tests/unit/test_invariants.cpp` |
 | Unit tests | `FixedPool` generation transitions and retirement, `IdMap` and `PriceLevels` capacity refusals (compiled with `NDEBUG` so the release behaviour is what is tested), journal encode, decode and writer status, `load` bounds, the links and ends `level_append` and `level_unlink` leave | `tests/unit/` |
-| Fail-stop (`unit_fail_stop`) | `noexcept` on the six entry points, zero allocation and zero throws under a failing allocator for worst-case sweeps and a self-trade mid-sweep, replay equal to an uninterrupted loop for every stopping point up to 120 commands, and a forked death test for the terminate path | `tests/unit/test_fail_stop.cpp` |
+| Fail-stop (`unit_fail_stop`) | `noexcept` on the six entry points, zero allocation and zero throws under a failing allocator for worst-case sweeps and a self-trade mid-sweep, the journal replayed to the loop's own book and log at every stop from none to 120 commands, with nothing after the stop and with two trading commands after it, and a forked death test for the terminate path | `tests/unit/test_fail_stop.cpp` |
 | Mutation testing | 181 hand-written single-line faults in ten engine headers. Each is applied to a copy, rebuilt, and the suite must fail. All 181 killed. A survivor fails CI, and so does a pattern that no longer matches its header | `tools/mutation_check.sh` |
 | Determinism (tests 22, 23) | Replay is identical twice and equal to the live run; golden journal, event log and book compared byte for byte | `tests/replay/` |
 | Zero allocation (test 25) | No `operator new` call across W1 (three seeds) and a stress stream covering IOC, FOK, market, modify, self-trade, duplicate ids and a full pool of 8 | `tests/bench/test_zero_alloc.cpp` |
@@ -394,7 +394,7 @@ flowchart TB
 ```
 
 - Replay builds a book from the header's capacity, applies records in order and stops at the first bad one, so a torn or corrupted journal replays exactly to its valid prefix.
-- Replay is bounded (`ReplayLimits`, [ADR-010](docs/adr/ADR-010-journal-format.md)). A journal over any of four bounds (pool capacity 2^20, journal size 4 GiB, 200,000,000 commands, event log 4 GiB by default) ends with a `Limit` and is never clamped: a smaller book would replay to a different state. A limit that is hit part way leaves a prefix of the unlimited run, byte for byte, and a command's log lines are appended whole or not at all. `journal::load` with a bound refuses a larger file while reading it. An allocation that fails at any point ends the replay with `Limit::OutOfMemory` and an empty result, never with an exception. A log line that cannot be formatted throws `std::runtime_error`.
+- Replay is bounded (`ReplayLimits`, [ADR-010](docs/adr/ADR-010-journal-format.md)). A journal over any of four bounds (pool capacity 2^20, journal size 4 GiB, 200,000,000 commands, event log 4 GiB by default) ends with a `Limit` and is never clamped: a smaller book would replay to a different state. A limit that is hit part way leaves a prefix of the unlimited run, byte for byte, and a command's log lines are appended whole or not at all. The event log limit is the one case where the log and the book are not the same prefix: the command whose lines did not fit has been applied, so `book` and `commands` include it and `log` and `logged` do not. Pair a log with its book through `logged`. `journal::load` with a bound refuses a larger file while reading it. An allocation that fails at any point ends the replay with `Limit::OutOfMemory` and an empty result, never with an exception. A log line that cannot be formatted throws `std::runtime_error`.
 - **Test 22** replays twice and requires identical bytes, requires replay to equal the live run, and exercises every truncation point and every single-bit flip of a journal.
 - **Test 23** compares a checked-in golden journal, event log and final book (`tests/golden/`, a fixed seed and 400 commands) byte for byte. Any change in engine output breaks the build and has to be regenerated deliberately with `test_golden --update`, so a behaviour change cannot pass as a refactor. Separately, the journal unit test checks the writer against bytes produced by an independent Python encoder (`tools/journal_golden.py`), so the layout is what the ADR says and not merely what the writer and reader agree on.
 
@@ -515,7 +515,7 @@ W2 (fill-or-kill, [methodology](docs/benchmark-methodology.md)), 200,000 rounds 
 | Shallow p99, ns | 170 (167 to 174) | 147 (108 to 167) | no change established (one low run) |
 
 - Before the early exit the deep FOK cost about 2.2 ns for each of the 4,000 orders it walked. After it, the deep and shallow medians are the same, 86 ns.
-- **This is the best case for the early exit.** In W2 the first order in reach covers the whole FOK, so the walk stops at once. A FOK that needs most of the book still walks most of it.
+- **This is the best case for the early exit.** In W2 the first order in reach covers the whole FOK, so the walk stops at once. A FOK that needs most of the book still walks most of it. The scenario that measures that, `deep_full`, was added after these runs and is not in these files.
 - The "after" deep medians rose across the three runs (81, 84, 94 ns), so quote them to about 10%, not to the nanosecond.
 - In all six noise files the noise-floor p99 spread was 0.0 ns. All overhead files report `one_percent_rule: exceeded`, as the earlier ones do: the 21 ns timer cost is more than 1% of a 130 ns operation, which is why latency is compared between versions and not read as absolute.
 
@@ -542,10 +542,10 @@ The page table (index levels by price offset, no shifting) is therefore deferred
 - **Repeat runs.** The latency table is one run per version in one session. A second session, with all power managers stopped, would tighten it.
 - **Other workloads.** W1 (limit orders and cancels, one account per order) and W2 (fill-or-kill on shallow and deep books) have pinned-core results. No modify, IOC, market or self-trade traffic is benchmarked, so the cost of the hardening series on those paths is unknown. `modify_order` gained a capacity check in the series.
 - **Cause of the 2.6% limit-order p50 increase.** The series was measured as a whole against 55617ba, not commit by commit, so the cause is not isolated (section 10).
-- **The FOK early exit is measured at its best case only.** In W2 the first order in reach covers the order, so the walk stops at once. A FOK that needs most of the book has not been measured.
+- **The FOK early exit is measured at its best case only.** In W2 the first order in reach covers the order, so the walk stops at once. A FOK that needs most of the book has not been measured on a pinned core: the W2 scenario `deep_full` sends a FOK one lot over everything in reach, so the walk reads all 4,000 orders before it refuses, and has not been run yet.
 - **Crash recovery.** The SIGKILL-at-random-offsets test, `fsync`, record-chain integrity and resume-append are not built.
 - **Unreachable guards.** `Book::rest` refuses when the id map or level array is full, and `modify_order` ends the process if a level cannot be created. Both arrays are sized so this cannot happen through `Book`, so those branches have no test; the containers' refusals are tested on their own.
-- **By-value overloads.** They still allocate and are not `noexcept`, so the fail-stop contract covers the caller-owned `AddResult` forms only.
+- **By-value overloads.** They are `noexcept` but allocate their result, so an allocation failure there ends the process. The reserve at startup that keeps a command from allocating covers the caller-owned `AddResult` forms only.
 - **Concurrency.** The SPSC ring pipeline is planned and deliberately last.
 - **Cache-line layout, branch reduction, prefetching, ingress batching.** Not started. Failed attempts will be documented in the same table as successful ones.
 - **Page-table price levels.** Deferred, see section 10.
