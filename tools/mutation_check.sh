@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Checks that the test suite notices when include/engine/book.hpp,
 # include/engine/id_map.hpp, include/engine/price_levels.hpp,
-# include/engine/pool.hpp, include/engine/invariants.hpp, include/engine/types.hpp, include/engine/command.hpp,
-# include/engine/journal.hpp or include/engine/replay.hpp is wrong.
+# include/engine/pool.hpp, include/engine/level.hpp, include/engine/invariants.hpp, include/engine/types.hpp,
+# include/engine/command.hpp, include/engine/journal.hpp or include/engine/replay.hpp is wrong.
 #
 # Each mutant below makes one small change to a copy of one header, rebuilds,
 # and runs ctest. A mutant is killed if the build succeeds and some test
@@ -316,6 +316,46 @@ check pool-free-list-link-unchecked 1 \
 check pool-free-list-link-off-by-one 1 \
   'if (i >= slots_.size() ||' \
   'if (i > slots_.size() ||'
+
+# The intrusive FIFO at a price level (ADR-004). level_append and
+# level_unlink are the only code that moves an order's links or a level's
+# ends, and cancel, fills and every modify go through them. The differential
+# tests read the book through next_idx alone; the structural check reads the
+# back links, the ends and the slot counts.
+use_target include/engine/level.hpp
+check level-append-prev-not-linked 1 \
+  'order.prev_idx = level.tail;' \
+  'order.prev_idx = kNilIndex;'
+check level-append-old-tail-not-linked 1 \
+  'pool.unchecked(level.tail).next_idx = order_idx;' \
+  ';'
+check level-append-head-not-set 1 \
+  'level.head = order_idx;' \
+  ';'
+check level-append-tail-not-set 1 \
+  'level.tail = order_idx;' \
+  ';'
+check level-unlink-head-not-advanced 1 \
+  'level.head = next;' \
+  ';'
+check level-unlink-tail-not-retreated 1 \
+  'level.tail = prev;' \
+  ';'
+check level-unlink-prev-not-relinked 1 \
+  'pool.unchecked(prev).next_idx = next;' \
+  ';'
+check level-unlink-next-not-relinked 1 \
+  'pool.unchecked(next).prev_idx = prev;' \
+  ';'
+check level-unlink-prev-link-kept 1 \
+  'order.prev_idx = kNilIndex;' \
+  ';'
+check level-unlink-next-link-kept 2 \
+  'order.next_idx = kNilIndex;' \
+  ';'
+check level-unlink-links-swapped 1 \
+  'Index prev = order.prev_idx;' \
+  'Index prev = order.next_idx;'
 
 # The invariant checks (invariants.hpp). Each mutant stops one check from
 # reporting; the state that check exists for then reads as valid or as another

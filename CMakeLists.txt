@@ -139,6 +139,10 @@ if(BUILD_TESTS)
   target_link_libraries(test_invariants PRIVATE test_support)
   add_test(NAME unit_invariants COMMAND test_invariants)
 
+  add_executable(test_level tests/unit/test_level.cpp)
+  target_link_libraries(test_level PRIVATE test_support)
+  add_test(NAME unit_level COMMAND test_level)
+
   add_executable(test_pool tests/unit/test_pool.cpp)
   target_link_libraries(test_pool PRIVATE test_support)
   add_test(NAME unit_pool COMMAND test_pool)

@@ -322,7 +322,7 @@ flowchart TB
     end
     subgraph guard["2. The tests must be able to fail"]
         direction LR
-        mut["170 injected<br/>single-line faults"] --> suite["Test suite: conformance, differential,<br/>golden bytes, zero allocation, ASan and UBSan"] --> kill["Each fault must<br/>break some test"]
+        mut["181 injected<br/>single-line faults"] --> suite["Test suite: conformance, differential,<br/>golden bytes, zero allocation, ASan and UBSan"] --> kill["Each fault must<br/>break some test"]
     end
     diff --> guard
 ```
@@ -335,9 +335,9 @@ flowchart TB
 | Exhaustive search (test 21) | Every command sequence to a fixed depth over a small alphabet, three passes, about 137 million prefixes at full depth | `tests/fuzz/exhaustive_diff.cpp` |
 | Invariant checker | After commands: list links agree in both directions, tails are right, no cycles, no empty levels, levels strictly ordered, each order sits at its own price and side, no zero-quantity resting order, sequence numbers increase within a level, the id map matches the pool exactly, pool slots in use equal linked orders (retired slots excluded), and the book is not crossed | `include/engine/invariants.hpp`, called through `Book::invariant_violation()` |
 | Invariant checker tests | Each reachable violation message is produced from a deliberately corrupted pool, level array or id map and compared by exact text, so a check that is deleted or inverted fails a test. The cycle message is unreachable behind the earlier link check and is documented as such | `tests/unit/test_invariants.cpp` |
-| Unit tests | `FixedPool` generation transitions and retirement, `IdMap` and `PriceLevels` capacity refusals (compiled with `NDEBUG` so the release behaviour is what is tested), journal encode, decode and writer status, `load` bounds | `tests/unit/` |
+| Unit tests | `FixedPool` generation transitions and retirement, `IdMap` and `PriceLevels` capacity refusals (compiled with `NDEBUG` so the release behaviour is what is tested), journal encode, decode and writer status, `load` bounds, the links and ends `level_append` and `level_unlink` leave | `tests/unit/` |
 | Fail-stop (`unit_fail_stop`) | `noexcept` on the six entry points, zero allocation and zero throws under a failing allocator for worst-case sweeps and a self-trade mid-sweep, replay equal to an uninterrupted loop for every stopping point up to 120 commands, and a forked death test for the terminate path | `tests/unit/test_fail_stop.cpp` |
-| Mutation testing | 170 hand-written single-line faults in nine engine headers. Each is applied to a copy, rebuilt, and the suite must fail. All 170 killed. A survivor fails CI, and so does a pattern that no longer matches its header | `tools/mutation_check.sh` |
+| Mutation testing | 181 hand-written single-line faults in ten engine headers. Each is applied to a copy, rebuilt, and the suite must fail. All 181 killed. A survivor fails CI, and so does a pattern that no longer matches its header | `tools/mutation_check.sh` |
 | Determinism (tests 22, 23) | Replay is identical twice and equal to the live run; golden journal, event log and book compared byte for byte | `tests/replay/` |
 | Zero allocation (test 25) | No `operator new` call across W1 (three seeds) and a stress stream covering IOC, FOK, market, modify, self-trade, duplicate ids and a full pool of 8 | `tests/bench/test_zero_alloc.cpp` |
 | Harness validation (tests 26, 27) | Timer noise floor and measurement overhead | `bench/`, `tests/bench/` |
@@ -596,7 +596,7 @@ cmake --build build-rel --parallel --target fuzz_diff exhaustive_diff
 # Invalid sides, times in force and kinds, as in the ctest differential_fuzz_invalid
 ./build-rel/fuzz_diff 10 20000 1 8 invalid
 
-# Mutation check (slow: about 45 seconds per mutant, about two hours for all 170)
+# Mutation check (slow: about 45 seconds per mutant, about two hours for all 181)
 bash tools/mutation_check.sh
 
 # Allocation counts (any machine)
