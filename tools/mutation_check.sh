@@ -429,8 +429,11 @@ check journal-limit-fields-swapped 1 \
   'detail::put(p, c.account, 4);' \
   'detail::put(p, c.qty, 4);'
 check journal-price-read-narrow 1 \
-  'c.price = static_cast<Price>(detail::get(p + 2, 8));' \
+  'c.price = detail::get_price(p + 2);' \
   'c.price = static_cast<Price>(detail::get(p + 2, 4));'
+check journal-price-sign-lost 1 \
+  'std::memcpy(&price, &bits, sizeof price);' \
+  'price = static_cast<Price>(bits & 0x7FFFFFFFFFFFFFFFULL);'
 check journal-magic-unchecked 1 \
   'if (data_[i] != static_cast<std::uint8_t>(kMagic[i])) return Status::BadField;' \
   ';'

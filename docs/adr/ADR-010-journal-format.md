@@ -178,3 +178,13 @@ the result is set. A log or a book left from before the failure would look like
 the prefix a limit stop leaves, so it is not kept. The one exception `replay()`
 can still throw is `std::runtime_error`, for a log line that cannot be
 formatted.
+
+## Addendum, 2026-11-27: reading a signed price
+
+A price is written as the 64 bits of its two's complement value and read back
+by assembling those bits into an unsigned integer. Turning that integer into
+the signed `Price` with `static_cast` is implementation-defined for values
+above `INT64_MAX` before C++20, which is every negative price. The reader now
+copies the bits into a `Price` with `memcpy`. The byte order is still settled
+one byte at a time, as above; the copy is between two integers of the same
+width and does not touch it.
