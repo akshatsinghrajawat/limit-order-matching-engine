@@ -35,7 +35,7 @@ Where something is slow, unmeasured or unfinished, this README says so. Section 
 
 ## 2. Status
 
-M0 to M4 are done except the crash-recovery test. The first three allocation-removal steps (O1 to O3) are done and measured on a pinned core: throughput is up about 15% and the hot path allocates nothing, but the tail above p99.9 got about four times worse at O2 and has not been explained yet (see [section 10](#10-performance)).
+M0 to M4 are done. The first three allocation-removal steps (O1 to O3) are done and measured on a pinned core: throughput is up about 15% and the hot path allocates nothing, but the tail above p99.9 got about four times worse at O2 and has not been explained yet (see [section 10](#10-performance)).
 
 After that came an 18-commit hardening series (commit subjects start with `M5:`): invalid commands refused, a fail-stop contract, bounded replay, capacity checks that hold in release builds, retirement of pool slots whose generation runs out, invariant checks with tests of their own, and an early exit in the FOK pre-check. Its cost was measured on a pinned core against the commit before the series: W1 throughput is unchanged, the median latency of a limit order is about 3 ns (2.6%) higher, and the other W1 figures are within the run-to-run spread ([section 10](#10-performance)).
 
@@ -48,7 +48,7 @@ A second series of 10 commits (also `M5:`) followed v1.0.0: a pool that refuses 
 | M2 | Reference oracle, differential fuzz, exhaustive search, mutation check | done |
 | M3 | Benchmark harness, harness self-validation, W1 baseline | done |
 | M4 | Journal format, replay, golden-file CI | done |
-| M4 | Crash-recovery test (SIGKILL at random journal offsets) | not started |
+| M4 | Crash-recovery test (SIGKILL at random journal offsets) | done |
 | M5 | O1 to O3: remove every hot-path allocation | done and measured (pinned core) |
 | M5 | Hardening series: input validation, fail-stop, bounded replay, capacity checks, slot retirement, invariant tests, FOK early exit | done and measured (pinned core): limit p50 +2.6%, deep FOK p50 about 100x lower (best case, section 10) |
 | M5 | Second series: pool lifetime and liveness, bounded free-list walk, replay out of memory, invalid-command fuzzing, `level.hpp` mutants, FOK worst case | done and measured (pinned core): W1 throughput -3.3%, limit p50 +2.8%, `deep_full` p50 about 12.6 us (section 10) |
@@ -66,7 +66,7 @@ ctest --test-dir build --output-on-failure
 
 - Header-only engine in `include/engine/`. Requires a C++17 compiler (developed on GCC 13 to 15, CI on Ubuntu 26.04).
 - Sanitizers are **on by default** (`-fsanitize=address,undefined`). Determinism and memory safety are part of the spec (S7), not an extra. UBSan is fatal (`-fno-sanitize-recover=all`), so an undefined-behaviour report fails the test instead of printing and carrying on; a test that triggers one on purpose checks that. Pass `-DENABLE_SANITIZERS=OFF` for benchmark builds only.
-- `ctest` runs 22 test programs in under a minute on a laptop. The long runs live in CI: 100 seeds x 1,000,000 commands of differential fuzz, the full-depth exhaustive search, and the mutation check.
+- `ctest` runs 24 test programs in under a minute on a laptop. The long runs live in CI: 100 seeds x 1,000,000 commands of differential fuzz, the full-depth exhaustive search, and the mutation check.
 
 ## 4. Worked example
 
@@ -340,6 +340,7 @@ flowchart TB
 | Invariant checker tests | Each reachable violation message is produced from a deliberately corrupted pool, level array or id map and compared by exact text, so a check that is deleted or inverted fails a test. The cycle message is unreachable behind the earlier link check and is documented as such | `tests/unit/test_invariants.cpp` |
 | Unit tests | `FixedPool` generation transitions and retirement, `IdMap` and `PriceLevels` capacity refusals (compiled with `NDEBUG` so the release behaviour is what is tested), journal encode, decode and writer status, `load` bounds, the links and ends `level_append` and `level_unlink` leave | `tests/unit/` |
 | Fail-stop (`unit_fail_stop`) | `noexcept` on the six entry points, zero allocation and zero throws under a failing allocator for worst-case sweeps and a self-trade mid-sweep, the journal replayed to the loop's own book and log at every stop from none to 120 commands, with nothing after the stop and with two trading commands after it, and a forked death test for the terminate path | `tests/unit/test_fail_stop.cpp` |
+| Crash recovery (test 28) | A forked child runs the journal-first loop and is killed with SIGKILL once it has applied a random number of commands, 40 times. The journal it leaves must be a byte prefix of the uninterrupted journal, hold every command the child counted and at most one more, and replay to the log and book of an uninterrupted run stopped at the same command, with at least 20 distinct lengths | `tests/replay/test_crash_recovery.cpp` |
 | Mutation testing | 181 hand-written single-line faults in ten engine headers. Each is applied to a copy, rebuilt, and the suite must fail. All 181 killed. A survivor fails CI, and so does a pattern that no longer matches its header | `tools/mutation_check.sh` |
 | Determinism (tests 22, 23) | Replay is identical twice and equal to the live run; golden journal, event log and book compared byte for byte | `tests/replay/` |
 | Zero allocation (test 25) | No `operator new` call across W1 (three seeds) and a stress stream covering IOC, FOK, market, modify, self-trade, duplicate ids and a full pool of 8 | `tests/bench/test_zero_alloc.cpp` |
@@ -403,7 +404,7 @@ flowchart TB
 
 ### Known gaps in the journal
 
-No `fsync` (survives process death, not power loss). No detection of deleted or reordered records, since each record is checked alone. Replay holds the whole journal in memory, up to the size limit. Reopening a journal and appending after recovery is not built. The SIGKILL crash-recovery test is the next M4 item.
+No `fsync` (survives process death, not power loss). No detection of deleted or reordered records, since each record is checked alone. Replay holds the whole journal in memory, up to the size limit. Reopening a journal and appending after recovery is not built. A SIGKILL did not tear a record in any trial, since each append reaches the operating system in one `fwrite` and `fflush`, and the torn-tail path is covered by the truncation tests instead.
 
 ## 10. Performance
 
@@ -600,7 +601,7 @@ The page table (index levels by price offset, no shifting) is therefore deferred
 - **Other workloads.** W1 (limit orders and cancels, one account per order) and W2 (fill-or-kill on shallow and deep books) have pinned-core results. No modify, IOC, market or self-trade traffic is benchmarked, so the cost of the hardening series on those paths is unknown. `modify_order` gained a capacity check in the series.
 - **Cause of the 2.6% limit-order p50 increase.** The series was measured as a whole against 55617ba, not commit by commit, so the cause is not isolated (section 10).
 - **The FOK early exit is measured at its two ends.** In W2 `deep` the first order in reach covers the order, so the walk stops at once, and in `deep_full` a FOK one lot over everything in reach makes it read all 4,000 orders and refuse, at about 12.6 us. A FOK that covers part of the book falls between the two and is not measured.
-- **Crash recovery.** The SIGKILL-at-random-offsets test, `fsync`, record-chain integrity and resume-append are not built.
+- **Crash recovery.** `fsync`, record-chain integrity and resume-append are not built. The SIGKILL test kills a process, not the machine.
 - **Unreachable guards.** `Book::rest` refuses when the id map or level array is full, and `modify_order` ends the process if a level cannot be created. Both arrays are sized so this cannot happen through `Book`, so those branches have no test; the containers' refusals are tested on their own.
 - **By-value overloads.** They are `noexcept` but allocate their result, so an allocation failure there ends the process. The reserve at startup that keeps a command from allocating covers the caller-owned `AddResult` forms only.
 - **Concurrency.** The SPSC ring pipeline is planned and deliberately last.

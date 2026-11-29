@@ -188,3 +188,31 @@ above `INT64_MAX` before C++20, which is every negative price. The reader now
 copies the bits into a `Price` with `memcpy`. The byte order is still settled
 one byte at a time, as above; the copy is between two integers of the same
 width and does not touch it.
+
+## Addendum, 2026-11-29: killing the writer
+
+`crash_recovery` (test 28, `tests/replay/test_crash_recovery.cpp`) forks a
+child that runs the loop of ADR-012 over a seeded stream of 60,000 commands.
+The child publishes how many commands it has applied in shared memory. The
+parent waits until the count reaches a random target between 1 and 8,000,
+sends SIGKILL, and replays what is on disk. Forty trials, each of which must
+hold:
+
+- the file is a byte prefix of the journal an uninterrupted run writes;
+- replay reads `k` commands where `k` is the child's count or one more, the
+  one more being a command that was journalled and not yet counted;
+- `valid_bytes` is the end of record `k`, and the log and book equal those of
+  an uninterrupted run stopped after `k` commands;
+- the 40 trials reach at least 20 distinct values of `k`, and the replayed
+  commands include trades.
+
+Without the `fflush` in `Writer::write`, the check on `k` fails: the
+child's buffered records die with it. What the test cannot see is the loop
+applying a command before journalling it, because a killed process leaves no
+book to compare. That order is observable only when an append fails, which
+`unit_journal` and `unit_fail_stop` cover.
+
+A SIGKILL is not expected to tear a record. Each append is one `fwrite` and
+one `fflush` of at most 31 bytes, and the operating system keeps whatever
+reached it; the test found the file ending on a record boundary every time. A torn tail comes from a power cut or a full
+disk, and the truncation tests of test 22 cover its replay.

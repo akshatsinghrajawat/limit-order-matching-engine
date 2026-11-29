@@ -128,6 +128,11 @@ if(BUILD_TESTS)
   target_link_libraries(test_replay PRIVATE test_support)
   add_test(NAME replay_deterministic COMMAND test_replay)
 
+  # Forks a child that runs the journal-first loop and kills it with SIGKILL.
+  add_executable(test_crash_recovery tests/replay/test_crash_recovery.cpp)
+  target_link_libraries(test_crash_recovery PRIVATE test_support)
+  add_test(NAME crash_recovery COMMAND test_crash_recovery WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+
   # Replays the journal committed in tests/golden. Regenerate the three files
   # with `test_golden --update` when the output changes on purpose.
   add_executable(test_golden tests/replay/test_golden.cpp)
