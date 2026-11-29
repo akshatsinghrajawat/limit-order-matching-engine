@@ -1,0 +1,24 @@
+# cpu_model: 11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz
+# pinned_cpu: 3
+# governor: performance
+# turbo: disabled
+# ram: 15753 MiB
+# kernel: Linux 7.0.0-44-generic
+# compiler: GNU 15.2.0
+# flags: -march=native -fno-plt -O3 -DNDEBUG -Wall -Wextra -Wpedantic
+# tsc: invariant, 2.4191 GHz
+# binary_hash: 847b714f3d6b6ddd
+# methodology_version: 1
+# label: ubuntu-i5-1135G7-fixes-head-r2
+# workload: W1
+# seed: 1
+# warmup_ops: 100000
+# measured_ops: 1000000
+# latency_timing: per-op rdtscp+lfence, timer overhead not subtracted
+# timer_overhead_p50_ns: 21.1
+# throughput_timing: batched, one rdtscp pair around all measured ops
+# trades: 388435
+# throughput_ops_per_sec: 5279694
+kind,samples,p50_ns,p99_ns,p999_ns,p9999_ns,max_ns
+limit,696222,140.5,435.7,2603.4,3578.6,26762.2
+cancel,303778,302.2,567.1,2567.0,3593.9,83301.7

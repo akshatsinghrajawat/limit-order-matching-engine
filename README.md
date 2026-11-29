@@ -39,6 +39,8 @@ M0 to M4 are done except the crash-recovery test. The first three allocation-rem
 
 After that came an 18-commit hardening series (commit subjects start with `M5:`): invalid commands refused, a fail-stop contract, bounded replay, capacity checks that hold in release builds, retirement of pool slots whose generation runs out, invariant checks with tests of their own, and an early exit in the FOK pre-check. Its cost was measured on a pinned core against the commit before the series: W1 throughput is unchanged, the median latency of a limit order is about 3 ns (2.6%) higher, and the other W1 figures are within the run-to-run spread ([section 10](#10-performance)).
 
+A second series of 10 commits (also `M5:`) followed v1.0.0: a pool that refuses handles for free slots and requires a type whose lifetime it can start, a bounded free-list walk, replay that reports every allocation failure as out of memory, a fuzzer profile that draws invalid commands, a test of the bare journal at every stop, `level.hpp` under the mutation check (181 mutants in all), a W2 scenario where the fill-or-kill walks the whole book, and wording fixes. Measured the same way against v1.0.0, W1 throughput is about 3% lower and the median latency of a limit order about 3.8 ns (2.8%) higher, both from the per-slot flag that closes the free-slot double free. Cancel and the tails did not move ([section 10](#10-performance)).
+
 | Milestone | Scope | State |
 | --- | --- | --- |
 | M0 | Spec (S1 to S8) and ADRs | done |
@@ -49,6 +51,7 @@ After that came an 18-commit hardening series (commit subjects start with `M5:`)
 | M4 | Crash-recovery test (SIGKILL at random journal offsets) | not started |
 | M5 | O1 to O3: remove every hot-path allocation | done and measured (pinned core) |
 | M5 | Hardening series: input validation, fail-stop, bounded replay, capacity checks, slot retirement, invariant tests, FOK early exit | done and measured (pinned core): limit p50 +2.6%, deep FOK p50 about 100x lower (best case, section 10) |
+| M5 | Second series: pool lifetime and liveness, bounded free-list walk, replay out of memory, invalid-command fuzzing, `level.hpp` mutants, FOK worst case | done and measured (pinned core): W1 throughput -3.3%, limit p50 +2.8%, `deep_full` p50 about 12.6 us (section 10) |
 | Next | Find the cause of the p99.9 increase that arrived with O2 | not started |
 | Later | Page-table price levels (needs a price band in the spec) | not started, motivation weakened by the O3 measurements |
 | Later | SPSC ring buffers around the core, cache-line layout, prefetching, ingress batching | not started |
@@ -515,11 +518,64 @@ W2 (fill-or-kill, [methodology](docs/benchmark-methodology.md)), 200,000 rounds 
 | Shallow p99, ns | 170 (167 to 174) | 147 (108 to 167) | no change established (one low run) |
 
 - Before the early exit the deep FOK cost about 2.2 ns for each of the 4,000 orders it walked. After it, the deep and shallow medians are the same, 86 ns.
-- **This is the best case for the early exit.** In W2 the first order in reach covers the whole FOK, so the walk stops at once. A FOK that needs most of the book still walks most of it. The scenario that measures that, `deep_full`, was added after these runs and is not in these files.
+- **This is the best case for the early exit.** In W2 the first order in reach covers the whole FOK, so the walk stops at once. A FOK that needs most of the book still walks most of it. The scenario that measures that, `deep_full`, was added after these runs and is not in these files; its numbers are in the next subsection.
 - The "after" deep medians rose across the three runs (81, 84, 94 ns), so quote them to about 10%, not to the nanosecond.
 - In all six noise files the noise-floor p99 spread was 0.0 ns. All overhead files report `one_percent_rule: exceeded`, as the earlier ones do: the 21 ns timer cost is more than 1% of a 130 ns operation, which is why latency is compared between versions and not read as absolute.
 
 Result files: `bench/results/ubuntu-i5-1135G7-hardening-{base,head}-r{1,2,3}-{noise,overhead,w1}.csv` and `ubuntu-i5-1135G7-hardening-fok-{before,after}-r{1,2,3}-w2.csv`.
+
+### Cost of the second fix series
+
+Same machine and settings as the previous subsection: core 3, governor `performance`, turbo off, `power-profiles-daemon` and `auto-cpufreq` stopped, `-march=native -fno-plt` on top of Release. Every results file records the governor, the turbo state and the pinned core.
+
+"Before" is 6f21c67, v1.0.0. "After" is d009499, commits 01 to 10 of the series. W1 seed 1, 1,000,000 measured operations, three runs per version, interleaved. Cells are the mean of three, with the range in brackets.
+
+| W1 | Before (6f21c67) | After (d009499) | Change |
+| --- | ---: | ---: | ---: |
+| Throughput, ops/s | 5,447,370 (5,430,416 to 5,465,303) | 5,269,351 (5,262,676 to 5,279,694) | **-3.3%** |
+| Limit p50, ns | 135.9 (135.2 to 136.8) | 139.7 (138.5 to 140.5) | **+2.8%** |
+| Limit p99, ns | 441.6 (433.2 to 458.0) | 436.1 (433.2 to 439.4) | -1.2% |
+| Limit p99.9, ns | 2,715.4 (2,603.4 to 2,914.3) | 2,583.8 (2,517.0 to 2,631.1) | -4.8% |
+| Cancel p50, ns | 301.9 (301.3 to 302.6) | 301.6 (300.5 to 302.2) | -0.1% |
+| Cancel p99, ns | 572.9 (568.0 to 582.0) | 566.6 (565.5 to 567.1) | -1.1% |
+| Cancel p99.9, ns | 2,609.8 (2,322.7 to 3,028.4) | 2,359.8 (2,052.8 to 2,567.0) | -9.6% |
+
+- **Throughput is about 3% lower.** The difference between the means is far outside the spread between runs of one version (0.64% before, 0.32% after), and the ranges do not overlap.
+- **The limit-order median is slower by about 3.8 ns, roughly 9 cycles at 2.4 GHz.** That is outside the 1.5% p50 spread, and the ranges do not overlap. Limit p99 and both cancel figures up to p99 are inside the 1.5% spread. The p99.9 figures are lower by 5 to 10%, but the documented spread at p99.9 is about 8% and the cancel range is wide, so no improvement is claimed.
+- **Cancel did not move, so the cost is on the add path.**
+
+Two more sessions found where it arrived: a bisect of W1 across the commits (three runs each) and a five-round run. In both, some runs came out 5 to 15% slow on every version, about one in five, and the noise-floor test did not flag them: v1.0.0 ran at 4.88M ops/s in one run and at 5.48M in another. So means across sessions are not used. Noise only slows a run, so the table takes the fastest run of each version.
+
+| Version | Runs | Best throughput, ops/s | Best limit p50, ns |
+| --- | ---: | ---: | ---: |
+| v1.0.0 (6f21c67) | 11 | 5,482,586 | 135.2 |
+| After commit 01, `FixedPool` type requirement (b166091) | 3 | 5,469,479 | 135.1 |
+| After commit 02, handles for free slots (d3306ab) | 8 | 5,296,507 | 138.4 |
+| After commit 10 (d009499) | 11 | 5,289,424 | 138.5 |
+
+- **The cost arrived with commit 02.** It added a live flag per slot, which `validate()` now requires. Best throughput falls 3.2% between commits 01 and 02 and the best limit p50 rises 3.3 ns. Commit 01 costs nothing measurable, and commits 03 to 10 add nothing on top.
+- **Cause not profiled.** The crossing loop frees every maker it fills through `free(handle_of(idx))`, which now reads and writes the flag array, and a cancel pays for a lookup of about 300 ns that hides it. That fits the figures, but I did not profile it.
+- **Moving the flag into the generation word did not recover it.** A variant that kept the flag in bit 32 of a 64-bit generation word, so `validate()` reads one array, was run for five rounds against the tree before it. Its clean runs had throughput of 5.285M to 5.321M against 5.232M to 5.268M, about 1% higher, and a limit p50 of 142 to 146 ns against 139 ns, which is worse. It was not kept.
+- **The check stays.** Without it a handle rebuilt for a free slot validates, and freeing it hands the same slot to two later allocations. About 3% of W1 throughput is the price of closing that.
+
+W2 (fill-or-kill, [methodology](docs/benchmark-methodology.md)), 200,000 rounds per scenario, three runs per version. v1.0.0's `bench_fok` has two scenarios. The one after has three, and `deep_full` has no earlier figure.
+
+| W2 | Before | After | Change |
+| --- | ---: | ---: | ---: |
+| Deep (4,000 orders in reach) p50, ns | 84.6 (84.3 to 84.7) | 83.8 (83.1 to 84.3) | no change established |
+| Deep p99, ns | 124.0 (123.2 to 125.3) | 124.9 (123.2 to 126.1) | no change established |
+| Deep p99.9, ns | 198.3 (194.3 to 203.4) | 194.3 (192.2 to 197.6) | no change established |
+| Shallow (4 orders in reach) p50, ns | 82.3 (79.0 to 84.7) | 84.2 (83.1 to 84.7) | no change established |
+| Shallow p99, ns | 133.9 (114.9 to 169.5) | 161.9 (149.6 to 169.1) | no change established (one wide range before) |
+| `deep_full` p50, ns | not run | 12,622 (12,614 to 12,639) | |
+| `deep_full` p99, ns | not run | 15,161 (15,043 to 15,364) | |
+| `deep_full` p99.9, ns | not run | 17,746 (17,446 to 18,319) | |
+
+- **`deep_full` is the worst case for the early exit.** The FOK is one lot more than everything in reach, so the pre-check reads all 4,000 orders and refuses. That costs about 12.6 us, roughly 3.2 ns for each order read and about 150 times the deep scenario. The early exit gains nothing there, so its gain depends on where the walk stops: 8.9 us down to 86 ns when the first order covers the FOK, none when no order does.
+- **The `deep_full` figures are steady.** The median varies by 0.2% over the three runs.
+- In all six noise files the noise-floor p99 spread was at most 2.5 ns. The overhead files report `one_percent_rule: exceeded`, as before.
+
+Result files: `bench/results/ubuntu-i5-1135G7-fixes-{base,head}-r{1,2,3}-{noise,overhead,w1,w2}.csv` (base is v1.0.0, head is d009499), `ubuntu-i5-1135G7-bisect-{base,c01,c02,head}-r{1,2,3}-w1.csv` (c01 is b166091, c02 is d3306ab, head is d009499) and `ubuntu-i5-1135G7-fix11-{base,c02,d009,head}-r{1,2,3,4,5}-w1.csv` (d009 is d009499, head is the generation-word variant).
 
 ### The price-level container
 
@@ -540,9 +596,10 @@ The page table (index levels by price offset, no shifting) is therefore deferred
 
 - **The p99.9 regression that arrived with O2.** About 4x worse than O1 on W1, cause unknown (hypothesis in section 10).
 - **Repeat runs.** The latency table is one run per version in one session. A second session, with all power managers stopped, would tighten it.
+- **The 3% W1 cost of the second series.** It arrived with the per-slot live flag (section 10) and is not profiled. Moving the flag into the generation word did not help. Skipping the check at the one call in the crossing loop that frees a maker the book already holds has not been tried.
 - **Other workloads.** W1 (limit orders and cancels, one account per order) and W2 (fill-or-kill on shallow and deep books) have pinned-core results. No modify, IOC, market or self-trade traffic is benchmarked, so the cost of the hardening series on those paths is unknown. `modify_order` gained a capacity check in the series.
 - **Cause of the 2.6% limit-order p50 increase.** The series was measured as a whole against 55617ba, not commit by commit, so the cause is not isolated (section 10).
-- **The FOK early exit is measured at its best case only.** In W2 the first order in reach covers the order, so the walk stops at once. A FOK that needs most of the book has not been measured on a pinned core: the W2 scenario `deep_full` sends a FOK one lot over everything in reach, so the walk reads all 4,000 orders before it refuses, and has not been run yet.
+- **The FOK early exit is measured at its two ends.** In W2 `deep` the first order in reach covers the order, so the walk stops at once, and in `deep_full` a FOK one lot over everything in reach makes it read all 4,000 orders and refuse, at about 12.6 us. A FOK that covers part of the book falls between the two and is not measured.
 - **Crash recovery.** The SIGKILL-at-random-offsets test, `fsync`, record-chain integrity and resume-append are not built.
 - **Unreachable guards.** `Book::rest` refuses when the id map or level array is full, and `modify_order` ends the process if a level cannot be created. Both arrays are sized so this cannot happen through `Book`, so those branches have no test; the containers' refusals are tested on their own.
 - **By-value overloads.** They are `noexcept` but allocate their result, so an allocation failure there ends the process. The reserve at startup that keeps a command from allocating covers the caller-owned `AddResult` forms only.
@@ -575,6 +632,13 @@ Real bugs and wrong decisions, kept because each one changed the process.
 | The event-log line writer read past its 256-byte buffer when a field made a line longer | A test with a 400-character field, which ASan reported as a stack-buffer-overflow read | The line is formatted again at its full length, and an unencodable format throws |
 | Three invariant checks could be removed from `Book` and all 20 tests still passed | Deleting them to see | The checks moved to `invariants.hpp`, and each reachable message has a test that corrupts the structure and compares the text |
 | The id map and level arrays enforced their capacity only with `assert`. In a release build the id map accepted entries until its table was full and then looped forever on the next insert, and the level array wrote past its end | Compiled with `NDEBUG` and driven past capacity: the id map hung on the insert after the table filled, and ASan reported a heap-buffer-overflow write in the level array | Both refuse in release builds. Unreachable through `Book`, tested on the containers (section 11) |
+| `FixedPool` assigned to a union member whose default constructor was not trivial (`Order` had default member initializers), so reads through `get()` and `unchecked()` had no defined meaning | Checking the pool's union against the lifetime rules. No runtime test can observe it and the sanitizers do not check it | A `static_assert` that `T` is trivially default-constructible, and `Order` lost its default member initializers ([ADR-001](docs/adr/ADR-001-order-storage.md)) |
+| `handle_of()` on a free slot returned a handle that validated. Freeing it put the slot on the free list a second time, and two later allocations returned the same slot | A test that frees a handle rebuilt for a free slot: the free count went past the capacity | A live flag per slot that `validate()` requires ([ADR-001](docs/adr/ADR-001-order-storage.md)). `Book` never did this. The flag costs about 3% of W1 throughput (section 10) |
+| `free_slots()` read `slots_[i]` for a list head or link outside the slots, in the function `Book` calls to diagnose a damaged book | A test that points a link one past the end of the pool: ASan reported a heap-buffer-overflow | It returns capacity + 1, as it did for a cycle. `FixedPoolAccess` lets a test corrupt the list, because no member function can |
+| Only the book and the trade buffer were inside replay's `bad_alloc` handler, so a failed allocation in the log, the staging buffer or the serialized book reached the caller as an exception | Failing each allocation of a 60-command replay in turn: 23 of the 30 escaped, 13 from the log or the staging buffer and 10 from serializing the book | One handler around the whole replay. Any failed allocation returns false with `OutOfMemory` and an empty result ([ADR-010](docs/adr/ADR-010-journal-format.md)) |
+| The differential fuzzer never drew an invalid side, time in force or kind, and the oracle had no rule for one, so a book that took a sequence number for a refused command could not diverge from it | Mutating the checks in the book and in replay: the existing profiles stayed green | A third fuzz profile, `invalid`, and a rule in the oracle. Each of those mutants now diverges at seed 1 ([ADR-007](docs/adr/ADR-007-differential-testing.md)) |
+| `level.hpp`, where every link and list end moves, was the one engine header the mutation check did not mutate. Two of its 11 mutants, the resets of an unlinked order's links, survived the existing tests | Adding the header to the check | `unit_level` reads the links and ends directly and kills both |
+| A fix in the second series cost about 3% of W1 throughput, and it showed only in a comparison made after all ten commits were pushed | A pinned W1 comparison of v1.0.0 with the head, then a bisect across the commits | Kept and documented (section 10). The variant that moved the flag into the generation word was measured before it was pushed and dropped, because latency got worse |
 
 ## 13. Reproducing everything
 
