@@ -202,8 +202,9 @@ by-value forms allocate for their trades, ADR-008).
   pre-check reads all 4,000 orders and the FOK is rejected. Nothing trades,
   the book does not change, and a round is the FOK alone. It was added after
   the first results, so the files above have two rows and later ones have
-  three. The streams of `shallow` and `deep` are unchanged and their hash is
-  still pinned.
+  three. The `*-fixes-head-*-w2.csv` files are the first with the third.
+  The streams of `shallow` and `deep` are unchanged and their hash is still
+  pinned.
 - Later workloads add: heavier cancel ratios (40%), bursty Poisson-arrival
   batches, deeper books. Each gets its own version number; no workload is
   silently modified in place.

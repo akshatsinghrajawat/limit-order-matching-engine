@@ -1,0 +1,19 @@
+# cpu_model: 11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz
+# pinned_cpu: 3
+# governor: performance
+# turbo: disabled
+# ram: 15753 MiB
+# kernel: Linux 7.0.0-44-generic
+# compiler: GNU 15.2.0
+# flags: -march=native -fno-plt -O3 -DNDEBUG -Wall -Wextra -Wpedantic
+# tsc: invariant, 2.4191 GHz
+# binary_hash: 1fc04e86eebece7c
+# methodology_version: 1
+# label: ubuntu-i5-1135G7-fixes-head-r1
+# workload: W2
+# rounds: 200000 per scenario, the first tenth are warmup
+# latency_timing: per-op rdtscp+lfence around the FOK only, timer overhead not subtracted
+scenario,orders_in_reach,fok_samples,p50_ns,p99_ns,p999_ns,max_ns
+shallow,4,180000,83.1,149.6,274.9,7033.1
+deep,4000,180000,83.1,125.3,197.6,4525.6
+deep_full,4000,180000,12614.5,15364.3,18318.6,160677.7

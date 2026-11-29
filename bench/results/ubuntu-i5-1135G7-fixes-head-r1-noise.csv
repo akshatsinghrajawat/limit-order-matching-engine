@@ -1,0 +1,28 @@
+# cpu_model: 11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz
+# pinned_cpu: 3
+# governor: performance
+# turbo: disabled
+# ram: 15753 MiB
+# kernel: Linux 7.0.0-44-generic
+# compiler: GNU 15.2.0
+# flags: -march=native -fno-plt -O3 -DNDEBUG -Wall -Wextra -Wpedantic
+# tsc: invariant, 2.4191 GHz
+# binary_hash: d72929c2b98244c3
+# methodology_version: 1
+# test: 26, noise floor, empty timed region
+# ops_per_run: 1000000
+# timing: per-op rdtscp+lfence
+# p99_spread_ns: 2.5
+# max_p99_spread_ns: 10.0
+# verdict: pass
+run,p50_ns,p99_ns,p999_ns,max_ns
+1,21.9,22.7,22.7,7234.0
+2,21.9,22.7,22.7,16109.6
+3,21.9,22.7,22.7,3996.5
+4,21.9,25.2,26.9,9371.2
+5,21.9,22.7,22.7,3254.5
+6,21.9,22.7,22.7,21942.7
+7,21.9,22.7,22.7,4752.1
+8,21.9,22.7,22.7,22025.8
+9,21.9,22.7,22.7,21046.5
+10,21.9,22.7,22.7,2841.9
