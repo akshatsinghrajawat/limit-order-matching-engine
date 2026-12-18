@@ -66,7 +66,7 @@ ctest --test-dir build --output-on-failure
 
 - Header-only engine in `include/engine/`. Requires a C++17 compiler (developed on GCC 13 to 15, CI on Ubuntu 26.04).
 - Sanitizers are **on by default** (`-fsanitize=address,undefined`). Determinism and memory safety are part of the spec (S7), not an extra. UBSan is fatal (`-fno-sanitize-recover=all`), so an undefined-behaviour report fails the test instead of printing and carrying on; a test that triggers one on purpose checks that. Pass `-DENABLE_SANITIZERS=OFF` for benchmark builds only.
-- `ctest` runs 24 test programs in under a minute on a laptop. The long runs live in CI: 100 seeds x 1,000,000 commands of differential fuzz, the full-depth exhaustive search, and the mutation check.
+- `ctest` runs 24 test programs (25 with sanitizers on, which add `ubsan_aborts`) in under a minute on a laptop. The long runs live in CI: 100 seeds x 1,000,000 commands of differential fuzz, the full-depth exhaustive search, and the mutation check.
 
 ## 4. Worked example
 
@@ -491,9 +491,9 @@ How much to trust it:
 
 Measured on the same machine as the rest of this section, on core 3 with governor `performance` and turbo off. `power-profiles-daemon` and `auto-cpufreq` were stopped for the run, no other process above 5% CPU was on the core or its hyperthread sibling, and every results file records the governor, the turbo state and the pinned core. Kernel 7.0.0-43, GCC 15.2.0. The flags are `-march=native -fno-plt` on top of Release's `-O3 -DNDEBUG`, with no duplicate `-O3`, so **these numbers are not comparable with the tables above** (the methodology document explains the flag change). Both columns were built and run in this one session.
 
-"Before" is 55617ba, the commit the series started from. "After" is 33bb4b6, Commits 01 to 17. W1 seed 1, 1,000,000 measured operations, three runs per version, interleaved (before, after, before, after, ...). Cells are the mean of three, with the range in brackets.
+"Before" is eb84e06, the commit the series started from. "After" is 6fae1dd, Commits 01 to 17. W1 seed 1, 1,000,000 measured operations, three runs per version, interleaved (before, after, before, after, ...). Cells are the mean of three, with the range in brackets.
 
-| W1 | Before (55617ba) | After (33bb4b6) | Change |
+| W1 | Before (eb84e06) | After (6fae1dd) | Change |
 | --- | ---: | ---: | ---: |
 | Throughput, ops/s | 5,468,602 (5,458,554 to 5,482,718) | 5,469,965 (5,463,704 to 5,473,326) | +0.02% |
 | Limit p50, ns | 131.6 (131.0 to 131.9) | 135.0 (134.3 to 136.0) | **+2.6%** |
@@ -529,9 +529,9 @@ Result files: `bench/results/ubuntu-i5-1135G7-hardening-{base,head}-r{1,2,3}-{no
 
 Same machine and settings as the previous subsection: core 3, governor `performance`, turbo off, `power-profiles-daemon` and `auto-cpufreq` stopped, `-march=native -fno-plt` on top of Release. Every results file records the governor, the turbo state and the pinned core.
 
-"Before" is 6f21c67, v1.0.0. "After" is d009499, commits 01 to 10 of the series. W1 seed 1, 1,000,000 measured operations, three runs per version, interleaved. Cells are the mean of three, with the range in brackets.
+"Before" is 7ba7634, v1.0.0. "After" is a25383f, commits 01 to 10 of the series. W1 seed 1, 1,000,000 measured operations, three runs per version, interleaved. Cells are the mean of three, with the range in brackets.
 
-| W1 | Before (6f21c67) | After (d009499) | Change |
+| W1 | Before (7ba7634) | After (a25383f) | Change |
 | --- | ---: | ---: | ---: |
 | Throughput, ops/s | 5,447,370 (5,430,416 to 5,465,303) | 5,269,351 (5,262,676 to 5,279,694) | **-3.3%** |
 | Limit p50, ns | 135.9 (135.2 to 136.8) | 139.7 (138.5 to 140.5) | **+2.8%** |
@@ -549,10 +549,10 @@ Two more sessions found where it arrived: a bisect of W1 across the commits (thr
 
 | Version | Runs | Best throughput, ops/s | Best limit p50, ns |
 | --- | ---: | ---: | ---: |
-| v1.0.0 (6f21c67) | 11 | 5,482,586 | 135.2 |
-| After commit 01, `FixedPool` type requirement (b166091) | 3 | 5,469,479 | 135.1 |
-| After commit 02, handles for free slots (d3306ab) | 8 | 5,296,507 | 138.4 |
-| After commit 10 (d009499) | 11 | 5,289,424 | 138.5 |
+| v1.0.0 (7ba7634) | 11 | 5,482,586 | 135.2 |
+| After commit 01, `FixedPool` type requirement (293474e) | 3 | 5,469,479 | 135.1 |
+| After commit 02, handles for free slots (a9275b7) | 8 | 5,296,507 | 138.4 |
+| After commit 10 (a25383f) | 11 | 5,289,424 | 138.5 |
 
 - **The cost arrived with commit 02.** It added a live flag per slot, which `validate()` now requires. Best throughput falls 3.2% between commits 01 and 02 and the best limit p50 rises 3.3 ns. Commit 01 costs nothing measurable, and commits 03 to 10 add nothing on top.
 - **Cause not profiled.** The crossing loop frees every maker it fills through `free(handle_of(idx))`, which now reads and writes the flag array, and a cancel pays for a lookup of about 300 ns that hides it. That fits the figures, but I did not profile it.
@@ -576,7 +576,7 @@ W2 (fill-or-kill, [methodology](docs/benchmark-methodology.md)), 200,000 rounds 
 - **The `deep_full` figures are steady.** The median varies by 0.2% over the three runs.
 - In all six noise files the noise-floor p99 spread was at most 2.5 ns. The overhead files report `one_percent_rule: exceeded`, as before.
 
-Result files: `bench/results/ubuntu-i5-1135G7-fixes-{base,head}-r{1,2,3}-{noise,overhead,w1,w2}.csv` (base is v1.0.0, head is d009499), `ubuntu-i5-1135G7-bisect-{base,c01,c02,head}-r{1,2,3}-w1.csv` (c01 is b166091, c02 is d3306ab, head is d009499) and `ubuntu-i5-1135G7-fix11-{base,c02,d009,head}-r{1,2,3,4,5}-w1.csv` (d009 is d009499, head is the generation-word variant).
+Result files: `bench/results/ubuntu-i5-1135G7-fixes-{base,head}-r{1,2,3}-{noise,overhead,w1,w2}.csv` (base is v1.0.0, head is a25383f), `ubuntu-i5-1135G7-bisect-{base,c01,c02,head}-r{1,2,3}-w1.csv` (c01 is 293474e, c02 is a9275b7, head is a25383f) and `ubuntu-i5-1135G7-fix11-{base,c02,d009,head}-r{1,2,3,4,5}-w1.csv` (d009 is a25383f, head is the generation-word variant).
 
 ### The price-level container
 
@@ -599,7 +599,7 @@ The page table (index levels by price offset, no shifting) is therefore deferred
 - **Repeat runs.** The latency table is one run per version in one session. A second session, with all power managers stopped, would tighten it.
 - **The 3% W1 cost of the second series.** It arrived with the per-slot live flag (section 10) and is not profiled. Moving the flag into the generation word did not help. Skipping the check at the one call in the crossing loop that frees a maker the book already holds has not been tried.
 - **Other workloads.** W1 (limit orders and cancels, one account per order) and W2 (fill-or-kill on shallow and deep books) have pinned-core results. No modify, IOC, market or self-trade traffic is benchmarked, so the cost of the hardening series on those paths is unknown. `modify_order` gained a capacity check in the series.
-- **Cause of the 2.6% limit-order p50 increase.** The series was measured as a whole against 55617ba, not commit by commit, so the cause is not isolated (section 10).
+- **Cause of the 2.6% limit-order p50 increase.** The series was measured as a whole against eb84e06, not commit by commit, so the cause is not isolated (section 10).
 - **The FOK early exit is measured at its two ends.** In W2 `deep` the first order in reach covers the order, so the walk stops at once, and in `deep_full` a FOK one lot over everything in reach makes it read all 4,000 orders and refuse, at about 12.6 us. A FOK that covers part of the book falls between the two and is not measured.
 - **Crash recovery.** `fsync`, record-chain integrity and resume-append are not built. The SIGKILL test kills a process, not the machine.
 - **Unreachable guards.** `Book::rest` refuses when the id map or level array is full, and `modify_order` ends the process if a level cannot be created. Both arrays are sized so this cannot happen through `Book`, so those branches have no test; the containers' refusals are tested on their own.
