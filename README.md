@@ -8,6 +8,8 @@ A single-threaded limit order matching engine in C++17, built around three prope
 
 Where something is slow, unmeasured or unfinished, this README says so. Section 12 is a log of the bugs and wrong decisions found along the way, including a performance conclusion of mine that a pinned-core measurement overturned.
 
+This project was selected for the [XERJ Corpus Hub](https://hub.xerj.org/corpus/akshatsinghrajawat--limit-order-matching-engine), which indexes a snapshot of the repository for AI agents.
+
 **Contents**
 [Overview](#1-overview) · [Status](#2-status) · [Quick start](#3-quick-start) · [Worked example](#4-worked-example) · [Semantics](#5-semantics) · [Architecture](#6-architecture) · [Design decisions](#7-design-decisions-and-the-alternatives-that-lost) · [Verification](#8-verification) · [Determinism and replay](#9-determinism-and-replay) · [Performance](#10-performance) · [What is not done](#11-what-is-not-done) · [Engineering log](#12-engineering-log-what-went-wrong) · [Reproducing](#13-reproducing-everything) · [Repository layout](#14-repository-layout)
 
