@@ -705,6 +705,16 @@ docs/               spec, benchmark methodology, ADR-001 to ADR-012, img/ (gener
 
 Documentation: [`docs/spec.md`](docs/spec.md) (S1 to S8), [`docs/adr/`](docs/adr) (ADR-001 to ADR-012), [`docs/benchmark-methodology.md`](docs/benchmark-methodology.md).
 
+## Contributing
+
+Bug reports and corrections are welcome. For matching behaviour,
+please include the smallest command sequence that reproduces the
+problem, along with the expected and observed results.
+
+For changes to matching or replay semantics, please check
+[the specification](docs/spec.md) and include a regression test.
+For performance changes, see the
+[benchmark methodology](docs/benchmark-methodology.md).
 
 ## License
 
