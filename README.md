@@ -663,7 +663,7 @@ cmake --build build-rel --parallel --target fuzz_diff exhaustive_diff
 # Invalid sides, times in force and kinds, as in the ctest differential_fuzz_invalid
 ./build-rel/fuzz_diff 10 20000 1 8 invalid
 
-# Mutation check (slow: about 45 seconds per mutant, about two hours for all 181)
+# Mutation check (slow: all 181 took over four hours in one CI job; CI splits them across four)
 bash tools/mutation_check.sh
 
 # Allocation counts (any machine)

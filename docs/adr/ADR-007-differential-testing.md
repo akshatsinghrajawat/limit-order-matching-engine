@@ -86,8 +86,8 @@ What changed in how the check works:
   by a test that places corrupt memory where only the longer walk reads it,
   and relies on ASan. A mutant that survives is either a gap in the tests or
   one of these, and has to be looked at either way.
-- A full run takes about 45 seconds per mutant on the machine it was timed
-  on, about two hours for 181, so the CI job's limit is 240 minutes.
+- One CI job did not finish all 181 within 240 minutes. CI runs them as four
+  jobs with a limit of 150 minutes each, and the whole run took 65 minutes.
 
 ## Addendum, 2026-11-27: invalid commands in the fuzzer
 
