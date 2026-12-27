@@ -13,6 +13,9 @@
 # -DNDEBUG removes them. Sanitizers follow the project default (on); set
 # ENABLE_SANITIZERS=OFF where the toolchain can't link them (MSYS2).
 #
+# SHARDS=n SHARD=i (i from 0 to n-1) runs every nth mutant, so CI can split the
+# list across jobs. The default runs all of them.
+#
 # Exit status: 0 all killed, 1 a mutant survived, 2 the check itself broke
 # (baseline failing, pattern not found, mutant that doesn't compile).
 
@@ -91,12 +94,24 @@ fi
 echo "  all tests pass"
 echo
 
+shards=${SHARDS:-1}
+shard=${SHARD:-0}
+if ! [ "$shard" -ge 0 ] || ! [ "$shard" -lt "$shards" ]; then
+  echo "SHARD must be between 0 and SHARDS-1"
+  exit 2
+fi
+
+seen=0
 total=0
 survivors=()
 broken=0
 
 check() {
   local name=$1 nth=$2 old=$3 new=$4
+  seen=$((seen + 1))
+  if [ $(((seen - 1) % shards)) -ne "$shard" ]; then
+    return
+  fi
   total=$((total + 1))
 
   if ! mutate "$nth" "$old" "$new"; then

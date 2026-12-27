@@ -62,9 +62,16 @@ jobs:
 
   mutation-check:
     runs-on: ubuntu-26.04
-    timeout-minutes: 240
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@v4
 
       - name: Mutation check
         run: bash tools/mutation_check.sh
+        env:
+          SHARDS: 4
+          SHARD: ${{ matrix.shard }}
